@@ -388,6 +388,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         imapSecure: normalized.imapSecure,
         imapUser: normalized.imapUser || normalized.email,
       })
+      setThreads([])           // clear any demo / stale threads
+      setSelectedThreadId(null)
+      setFilter('all')
       pushToast('Mailbox connected', 'success')
       return true
     }
@@ -444,7 +447,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         return {
           id: `mail-${message.id}-${Math.random().toString(36).slice(2, 6)}`,
           subject: message.subject || '(No subject)',
-          participants: [senderId],
+          participants: [fromEmail],
           participantEmails: [fromEmail],
           unread: true,
           starred: false,
@@ -464,11 +467,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         }
       })
 
-      setThreads((current) => {
-        const existingSubjects = new Set(current.map((t) => `${t.subject}|${t.updatedAt}`))
-        const unique = newThreads.filter((t) => !existingSubjects.has(`${t.subject}|${t.updatedAt}`))
-        return [...unique, ...current]
-      })
+      setThreads(newThreads)
       pushToast(`Fetched ${messages.length} messages`, 'success')
     } catch (error) {
       pushToast(error instanceof Error ? error.message : 'Failed to fetch messages', 'info')

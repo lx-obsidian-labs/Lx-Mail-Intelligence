@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { ArrowLeft, Download, Mail, Send, ShieldCheck, Sparkles } from 'lucide-react'
 import { useApp } from '../../state/AppContext'
-import type { EmailAccount } from '../../types'
+import type { EmailAccount, MailSecurity } from '../../types'
 import {
   Button,
   Input,
   Label,
+  Select,
   Card,
   CardHeader,
   CardTitle,
@@ -13,20 +14,63 @@ import {
   Badge,
 } from '../common/Primitives'
 
+const resolveSecurity = (security: MailSecurity | undefined, secure: boolean | undefined): MailSecurity =>
+  security ?? (secure ? 'ssl' : 'starttls')
+
+const securityLabel: Record<MailSecurity, string> = {
+  auto: 'Auto-detect',
+  ssl: 'SSL/TLS',
+  starttls: 'STARTTLS',
+  none: 'None',
+}
+
 export default function SettingsView() {
   const { state, actions } = useApp()
   const [smtpHost, setSmtpHost] = useState(state.emailConfig?.smtpHost ?? '')
   const [smtpPort, setSmtpPort] = useState(state.emailConfig?.smtpPort ?? 587)
-  const [smtpSecure, setSmtpSecure] = useState(state.emailConfig?.smtpSecure ?? false)
+  const [smtpSecurity, setSmtpSecurity] = useState<MailSecurity>(() =>
+    resolveSecurity(state.emailConfig?.smtpSecurity, state.emailConfig?.smtpSecure),
+  )
   const [smtpUser, setSmtpUser] = useState(state.emailConfig?.smtpUser ?? '')
   const [imapHost, setImapHost] = useState(state.emailConfig?.imapHost ?? '')
   const [imapPort, setImapPort] = useState(state.emailConfig?.imapPort ?? 993)
-  const [imapSecure, setImapSecure] = useState(state.emailConfig?.imapSecure ?? true)
+  const [imapSecurity, setImapSecurity] = useState<MailSecurity>(() =>
+    resolveSecurity(state.emailConfig?.imapSecurity, state.emailConfig?.imapSecure),
+  )
   const [imapUser, setImapUser] = useState(state.emailConfig?.imapUser ?? '')
   const [password, setPassword] = useState('')
   const [status, setStatus] = useState<'idle' | 'testing' | 'connected' | 'error'>('idle')
   const [statusMessage, setStatusMessage] = useState('')
   const [fetchLimit, setFetchLimit] = useState(20)
+
+  const handleSmtpMode = (mode: MailSecurity) => {
+    setSmtpSecurity(mode)
+    if (mode === 'ssl') setSmtpPort(465)
+    else if (mode === 'starttls') setSmtpPort(587)
+    else if (mode === 'none') setSmtpPort(25)
+  }
+
+  const handleImapMode = (mode: MailSecurity) => {
+    setImapSecurity(mode)
+    if (mode === 'ssl') setImapPort(993)
+    else if (mode === 'starttls') setImapPort(143)
+    else if (mode === 'none') setImapPort(143)
+  }
+
+  const handleSmtpPort = (next: number) => {
+    setSmtpPort(next)
+    if (smtpSecurity !== 'auto') return
+    if (next === 465) setSmtpSecurity('ssl')
+    else if (next === 587) setSmtpSecurity('starttls')
+    else if (next === 25) setSmtpSecurity('none')
+  }
+
+  const handleImapPort = (next: number) => {
+    setImapPort(next)
+    if (imapSecurity !== 'auto') return
+    if (next === 993) setImapSecurity('ssl')
+    else if (next === 143) setImapSecurity('starttls')
+  }
 
   const handleConnect = async () => {
     const account: EmailAccount = {
@@ -35,11 +79,13 @@ export default function SettingsView() {
       name: smtpUser || imapUser,
       smtpHost,
       smtpPort,
-      smtpSecure,
+      smtpSecure: smtpSecurity === 'ssl',
+      smtpSecurity,
       smtpUser,
       imapHost,
       imapPort,
-      imapSecure,
+      imapSecure: imapSecurity === 'ssl',
+      imapSecurity,
       imapUser,
       connected: false,
       connectedAt: null,
@@ -123,24 +169,28 @@ export default function SettingsView() {
                 id="smtpPort"
                 type="number"
                 value={String(smtpPort)}
-                onChange={(e) => setSmtpPort(Number(e.target.value) || 587)}
+                onChange={(e) => handleSmtpPort(Number(e.target.value) || 587)}
                 placeholder="587"
               />
             </div>
 
             <div className="field-group">
-              <Label htmlFor="smtpSecure">SMTP Secure (TLS)</Label>
-              <input
-                id="smtpSecure"
-                type="checkbox"
-                checked={smtpSecure}
-                onChange={(e) => setSmtpSecure(e.target.checked)}
-              />
-              <span className="field-hint">Enable for port 465 / 587 with TLS</span>
+              <Label htmlFor="smtpSecurity">SMTP Connection Type</Label>
+              <Select
+                id="smtpSecurity"
+                value={smtpSecurity}
+                onChange={(e) => handleSmtpMode(e.target.value as MailSecurity)}
+              >
+                <option value="auto">Auto-detect (recommended)</option>
+                <option value="ssl">SSL/TLS — implicit, port 465</option>
+                <option value="starttls">STARTTLS — upgrade, port 587</option>
+                <option value="none">None — plain, not secure</option>
+              </Select>
+              <span className="field-hint">Auto tries SSL/TLS first, then STARTTLS.</span>
             </div>
 
             <div className="field-group">
-              <Label htmlFor="smtpUser">SMTP Username (Email)</Label>
+              <Label htmlFor="smtpUser">SMTP Username (full email)</Label>
               <Input
                 id="smtpUser"
                 type="email"
@@ -168,24 +218,28 @@ export default function SettingsView() {
                 id="imapPort"
                 type="number"
                 value={String(imapPort)}
-                onChange={(e) => setImapPort(Number(e.target.value) || 993)}
+                onChange={(e) => handleImapPort(Number(e.target.value) || 993)}
                 placeholder="993"
               />
             </div>
 
             <div className="field-group">
-              <Label htmlFor="imapSecure">IMAP Secure (TLS)</Label>
-              <input
-                id="imapSecure"
-                type="checkbox"
-                checked={imapSecure}
-                onChange={(e) => setImapSecure(e.target.checked)}
-              />
-              <span className="field-hint">Enable for port 993 with TLS</span>
+              <Label htmlFor="imapSecurity">IMAP Connection Type</Label>
+              <Select
+                id="imapSecurity"
+                value={imapSecurity}
+                onChange={(e) => handleImapMode(e.target.value as MailSecurity)}
+              >
+                <option value="auto">Auto-detect (recommended)</option>
+                <option value="ssl">SSL/TLS — implicit, port 993</option>
+                <option value="starttls">STARTTLS — upgrade, port 143</option>
+                <option value="none">None — plain, not secure</option>
+              </Select>
+              <span className="field-hint">Auto tries SSL/TLS first, then STARTTLS.</span>
             </div>
 
             <div className="field-group">
-              <Label htmlFor="imapUser">IMAP Username (Email)</Label>
+              <Label htmlFor="imapUser">IMAP Username (full email)</Label>
               <Input
                 id="imapUser"
                 type="email"
@@ -226,11 +280,11 @@ export default function SettingsView() {
               onClick={() => {
                 setSmtpHost('')
                 setSmtpPort(587)
-                setSmtpSecure(false)
+                setSmtpSecurity('auto')
                 setSmtpUser('')
                 setImapHost('')
                 setImapPort(993)
-                setImapSecure(true)
+                setImapSecurity('auto')
                 setImapUser('')
               }}
             >
@@ -278,11 +332,17 @@ export default function SettingsView() {
               </div>
               <div className="info-row">
                 <span>SMTP:</span>
-                <span>{state.emailAccount.smtpHost}:{state.emailAccount.smtpPort}</span>
+                <span>
+                  {state.emailAccount.smtpHost}:{state.emailAccount.smtpPort} ·{' '}
+                  {securityLabel[resolveSecurity(state.emailAccount.smtpSecurity, state.emailAccount.smtpSecure)]}
+                </span>
               </div>
               <div className="info-row">
                 <span>IMAP:</span>
-                <span>{state.emailAccount.imapHost}:{state.emailAccount.imapPort}</span>
+                <span>
+                  {state.emailAccount.imapHost}:{state.emailAccount.imapPort} ·{' '}
+                  {securityLabel[resolveSecurity(state.emailAccount.imapSecurity, state.emailAccount.imapSecure)]}
+                </span>
               </div>
               <div className="info-row">
                 <span>Status:</span>

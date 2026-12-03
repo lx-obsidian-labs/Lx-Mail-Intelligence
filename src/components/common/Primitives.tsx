@@ -93,6 +93,22 @@ export const Input = ({
   />
 )
 
+export const Select = ({
+  id,
+  value,
+  onChange,
+  children,
+}: {
+  id?: string
+  value?: string
+  onChange?: (event: React.ChangeEvent<HTMLSelectElement>) => void
+  children: React.ReactNode
+}) => (
+  <select id={id} value={value} onChange={onChange} className="input select">
+    {children}
+  </select>
+)
+
 export const Label = ({ htmlFor, children }: { htmlFor?: string; children: React.ReactNode }) => (
   <label htmlFor={htmlFor} className="field-label">
     {children}

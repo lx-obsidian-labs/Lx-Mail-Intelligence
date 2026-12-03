@@ -103,6 +103,8 @@ export type OnboardingStep = 'workspace' | 'connect' | 'learning'
 // They live only in Cloudflare Secrets (accessed by the email-relay Worker).
 // =============================================================================
 
+export type MailSecurity = 'auto' | 'ssl' | 'starttls' | 'none'
+
 export interface EmailAccount {
   id: string
   email: string
@@ -110,10 +112,12 @@ export interface EmailAccount {
   smtpHost: string
   smtpPort: number
   smtpSecure: boolean
+  smtpSecurity?: MailSecurity
   smtpUser: string
   imapHost: string
   imapPort: number
   imapSecure: boolean
+  imapSecurity?: MailSecurity
   imapUser: string
   connected: boolean
   connectedAt: string | null
@@ -123,10 +127,12 @@ export interface EmailConfig {
   smtpHost: string
   smtpPort: number
   smtpSecure: boolean
+  smtpSecurity?: MailSecurity
   smtpUser: string
   imapHost: string
   imapPort: number
   imapSecure: boolean
+  imapSecurity?: MailSecurity
   imapUser: string
 }
 
