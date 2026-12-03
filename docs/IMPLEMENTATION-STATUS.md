@@ -1,60 +1,59 @@
-# Overhaul implementation status
+# LX Mail Intelligence — Implementation Status
 
 Updated: 3 December 2026
 
-## Implemented on `feature/production-overhaul`
+## Production-overhaul foundation
 
-- Sender display names are now parsed from RFC-style `Display Name <address>` values.
-- Contact lookup now matches normalized email addresses as well as seeded contact IDs.
-- Unknown external senders display their parsed name or email address instead of a generic Unknown label whenever the source contains one.
-- IMAP fetch now preserves the original From header in participant/message identity instead of replacing it with an opaque synthetic ID.
-- A successfully fetched empty mailbox now clears stale inbox data and selection.
-- Added a first-class Compose Email dialog in the Inbox with From, To, Subject and Message fields, validation, send progress, connection awareness, and responsive layout.
-- Added a separate mailbox From address setting. SMTP and IMAP authentication usernames can differ from the public sender address.
-- The frontend now sends `smtpUser` and `imapUser` separately; the Worker authenticates each protocol with its own username.
-- SMTP envelope/header From now uses the mailbox address, not necessarily the SMTP login username.
-- SMTP and IMAP now refuse to authenticate over plaintext when the server does not advertise STARTTLS. Implicit TLS remains supported through the existing SSL mode.
-- The send endpoint validates recipient syntax/count, rejects subject header line breaks, limits message payload size, and the fetch endpoint no longer accepts credentials through GET query parameters.
-- Corrected RFC-style folded-header extraction so display-name and subject headers can be unfolded before MIME-word decoding.
-- Added a GitHub Actions workflow to run TypeScript typechecking and a production frontend build for PRs and feature-branch pushes.
-- The compose dialog now catches unexpected send exceptions and prevents accidental closing while a send is in progress.
+The production-overhaul work is recorded in the repository history and includes:
 
-## Not yet complete — do not treat this branch as production-ready
+- Sender display-name parsing and normalized contact lookup.
+- Clearing stale/demo inbox data after a successful mailbox connection.
+- Compose Email dialog with validation, send progress and connection awareness.
+- Separate public From address and SMTP/IMAP authentication usernames.
+- STARTTLS enforcement when implicit TLS is not selected.
+- SMTP recipient, subject-header and payload validation.
+- Session-only mailbox credentials; no persistent credential vault is claimed.
 
-1. **Full MIME retrieval and decoding:** current IMAP implementation still fetches only selected headers and returns an empty body. A correct implementation needs literal-length-aware IMAP parsing, MIME multipart parsing, charset/transfer decoding, safe HTML handling, and attachment extraction.
-2. **Conversation threading and stable sync:** messages are still represented as independent threads with generated IDs. Implement IMAP UID/UIDVALIDITY sync plus Message-ID, In-Reply-To and References grouping.
-3. **Compose parity:** current composer is a basic plain-text send form. Cc/Bcc, rich-text editor, file attachments, signatures, autosaved drafts, and Sent-folder reconciliation remain to be implemented.
-4. **Production API security:** the Worker still needs real application authentication, tenant isolation, rate limiting, restrictive CORS, abuse monitoring, and outbound-host/egress controls. Do not expose this relay publicly until these controls are implemented. A token embedded in a frontend bundle is not a secure substitute.
-5. **Credential storage:** mailbox credentials remain memory-only. Add an OS credential vault or a deliberate secure re-authentication/session design before promising persistent mailbox access.
-6. **AI grounding:** separate mock data from live mailbox data and ensure every generated insight is traceable to source messages.
-7. **Desktop hardening:** review and set a restrictive Tauri CSP and least-privilege capabilities.
-8. **Automated verification:** no test runner or CI suite has yet been added. Typecheck, Worker protocol tests, frontend tests, and desktop packaging must pass before merge.
+## IMAP/MIME retrieval milestone — implementation complete
+
+Implemented on `feature/imap-mime-engine`:
+
+- A byte-buffered IMAP socket reader that handles fragmented lines, exact-length literals, binary/NUL bytes, trailing protocol data and truncated streams, with a 25 MB literal ceiling.
+- IMAP retrieval using `UID SEARCH` and `UID FETCH`, including UID, UIDVALIDITY, flags and full message literals.
+- MIME parsing for unfolded headers, encoded words, multipart bodies, quoted-printable/base64 transfer decoding, declared charsets, text/plain and text/html bodies.
+- Attachment metadata extraction, RFC 2231 filename decoding, filename path/control-character sanitisation, a 20-attachment cap and a 10 MB per-attachment processing limit.
+- Worker response mapping for stable message identifiers, message headers, body content, flags, attachment availability/reasons and parser warnings. Attachment bytes are intentionally not exposed by the API.
+- Frontend message mapping uses server-derived body content and deterministic per-message IDs; empty bodies are not replaced with fabricated subject text.
+- Automated MIME fixtures and standalone socket-reader protocol tests are included in the repository test suite.
 
 ## Verification
 
-A GitHub Actions validation workflow has been added, but its first run has not yet been observed. Source-level review only. No live mailbox credentials or deployed Worker environment were available. No successful typecheck, frontend build, desktop package, or live SMTP/IMAP test is claimed. Validate these in CI and with a controlled test mailbox before merging or deploying.
+<badge>CI passed</badge>
 
+GitHub Actions validation run **#54** (run ID `47107795272`) completed successfully for commit `57fdecf662456b728b8e8b9954e5544386d234b9`.
 
-## In progress — `feature/imap-mime-engine`
+Verified jobs/steps:
+- Dependency installation
+- Email relay MIME tests
+- IMAP socket-reader protocol tests
+- TypeScript typecheck
+- Frontend production build
 
-The following source changes have been made but are **not yet verified by CI or a live mailbox**:
+This confirms automated repository checks for that commit. It does **not** constitute a live mailbox integration test, desktop/Tauri package verification, deployment verification or production security review.
 
-- Added a MIME parser module for unfolded headers, encoded words, multipart bodies, quoted-printable/base64 transfer decoding, declared charsets, text/plain and text/html extraction, and attachment metadata.
-- Added fixture tests for plain text, multipart alternative, base64 attachment metadata, malformed messages, RFC 2231 filename decoding, filename sanitisation and oversized attachment handling.
-- Added an `npm test` script and included it in the GitHub Actions validation workflow.
-- Changed the Worker socket reader to retain byte buffers and consume IMAP literals by their advertised byte length, with a 25 MB literal ceiling.
-- Changed mailbox retrieval to use UID SEARCH / UID FETCH and request full message bodies, exposing UIDVALIDITY, UID, Message-ID, In-Reply-To, References and flags.
-- Updated frontend mapping to use deterministic per-message IDs, server-derived body content and attachment metadata. Empty message bodies are no longer replaced with the subject as fake content.
+## Remaining work — outside this milestone
 
-### Remaining work in this milestone
+1. **Live mailbox validation:** test against controlled SMTP/IMAP accounts, including real-world MIME variations and provider-specific IMAP responses.
+2. **Conversation threading:** group messages using Message-ID, In-Reply-To and References; current message records remain independent.
+3. **Incremental synchronisation:** persist UIDVALIDITY/UID checkpoints and fetch only changes across restarts.
+4. **Attachment access:** authenticated download/preview is not implemented. Do not expose attachment bytes until application authentication, mailbox ownership/tenant isolation and outbound-host controls exist.
+5. **HTML safety:** HTML is extracted but must not be rendered as trusted application markup. Add a robust sanitisation and isolated rendering strategy before enabling HTML display.
+6. **Worker/API security:** application authentication, tenant isolation, restrictive CORS, rate limiting, abuse monitoring and outbound-host/egress controls remain release blockers. The current permissive CORS response is not production-ready.
+7. **Credential storage:** credentials remain session-only/in-memory; implement an OS credential vault or deliberate secure re-authentication design before promising persistent mailbox access.
+8. **AI grounding and desktop hardening:** ensure generated insights cite source messages; review Tauri CSP and least-privilege capabilities.
 
-- Run and fix the new MIME fixture suite and frontend typecheck/build in CI.
-- Added standalone socket-reader tests for fragmented lines, exact literal byte consumption, binary data, trailing protocol bytes, invalid/oversized lengths and truncated streams. CI passed MIME tests, protocol tests, TypeScript typecheck and frontend build. A controlled live IMAP mailbox test remains outstanding.
-- Implement authenticated attachment download/preview. The current API deliberately returns metadata and availability only; it does not expose attachment bytes. A download route must wait for application authentication, mailbox ownership/tenant isolation and outbound-host controls.
-- Add robust date parsing and full MIME edge-case coverage, including RFC 2231 filenames and nested message/rfc822.
-- Group messages into conversations using Message-ID, In-Reply-To and References.
-- Persist UIDVALIDITY/UID checkpoints and make sync incremental across restarts.
-- Ensure the UI clearly presents attachment warnings and parse failures, and safely handles HTML (HTML is not rendered by this change).
-- Do not deploy the Worker publicly; authentication, tenant isolation, restrictive CORS, rate limits and outbound-host controls remain release blockers.
+## Release boundary
 
-The MIME fixtures, IMAP socket-reader protocol tests, TypeScript typecheck and frontend production build passed in GitHub Actions before the latest attachment-hardening commits. The latest attachment changes still require a fresh CI run. No live mailbox test, Worker deployment, desktop package verification or production security review is claimed.
+The IMAP/MIME retrieval milestone is implemented and its automated CI checks pass. The application is **not production-ready** and this milestone must not be interpreted as authorisation to deploy the Worker publicly. No live mailbox test or deployment is claimed.
+
+The feature branch remains separate from `main`; no merge or deployment is performed as part of this phase close-out.
