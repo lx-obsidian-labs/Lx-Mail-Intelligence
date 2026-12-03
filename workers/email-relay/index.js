@@ -336,19 +336,19 @@ const fetchViaImap = async ({ host, port, secure, user, password, limit }) => {
   const session = await openImapSession({ host, port, secure, user, password })
   try {
     const select = await session.command('SELECT INBOX')
-    if (!/\\sOK\\b/i.test(select)) throw new Error('IMAP SELECT failed')
-    const uidValidity = Number(select.match(/UIDVALIDITY\\s+(\\d+)/i)?.[1] || 0)
+    if (!/\sOK\b/i.test(select)) throw new Error('IMAP SELECT failed')
+    const uidValidity = Number(select.match(/UIDVALIDITY\s+(\d+)/i)?.[1] || 0)
     const search = await session.command('UID SEARCH ALL')
-    const searchLine = search.split('\n').find((line) => /^\\* SEARCH/i.test(line)) || ''
-    const ids = searchLine.replace(/^\\* SEARCH/i, '').trim().split(/\\s+/).filter((value) => /^\\d+$/.test(value))
+    const searchLine = search.split('\n').find((line) => /^\* SEARCH/i.test(line)) || ''
+    const ids = searchLine.replace(/^\\* SEARCH/i, '').trim().split(/\s+/).filter((value) => /^\\d+$/.test(value))
       .slice(-Math.min(Math.max(Number(limit) || 20, 1), 50))
     const messages = []
     for (const uid of ids) {
       const fetched = await session.command('UID FETCH ' + uid + ' (UID FLAGS INTERNALDATE BODY.PEEK[])')
-      const literalMatch = fetched.match(/\\u0002LX_LITERAL_START\\u0002([\\s\\S]*?)\\u0002LX_LITERAL_END\\u0002/)
+      const literalMatch = fetched.match(/\u0002LX_LITERAL_START\u0002([\s\S]*?)\u0002LX_LITERAL_END\u0002/)
       if (!literalMatch) { messages.push({ id: uid, uid, uidValidity, body: '', parseError: 'Server returned no message literal' }); continue }
       const parsed = parseMimeMessage(literalMatch[1])
-      const flags = fetched.match(/\\bFLAGS\\s+\\(([^)]*)\\)/i)?.[1]?.split(/\\s+/).filter(Boolean) || []
+      const flags = fetched.match(/\bFLAGS\s+\(([^)]*)\)/i)?.[1]?.split(/\\s+/).filter(Boolean) || []
       messages.push({
         id: (uidValidity || 'inbox') + ':' + uid, uid, uidValidity,
         from: parsed.headers.from, to: parsed.headers.to, cc: parsed.headers.cc, replyTo: parsed.headers.replyTo,
