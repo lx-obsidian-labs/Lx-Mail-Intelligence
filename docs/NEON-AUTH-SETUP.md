@@ -30,8 +30,9 @@ The following local origins have been added to the Neon Auth trusted-origin list
 
 - `http://127.0.0.1:1420`
 - `http://localhost:1420`
+- `http://tauri.localhost` (Tauri v2 WebView origin on Windows)
 
-Do not add a wildcard trusted origin. A production origin must be added explicitly after the final app/web origin is selected. Tauri production-origin behaviour still requires desktop testing.
+Do not add a wildcard trusted origin. A production origin must be added explicitly after the final app/web origin is selected. The `tauri://localhost` scheme is not accepted by Neon Auth's trusted-origin validator; Tauri's supported `http://tauri.localhost` origin has been added. Confirm this against the actual packaged WebView on each target OS.
 
 ## Worker verification
 
