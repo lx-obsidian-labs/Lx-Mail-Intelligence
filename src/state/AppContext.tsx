@@ -379,6 +379,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setEmailAccount(normalized)
       setEmailConnected(true)
       setEmailConfig({
+        email: normalized.email,
         smtpHost: normalized.smtpHost,
         smtpPort: normalized.smtpPort,
         smtpSecure: normalized.smtpSecure,
