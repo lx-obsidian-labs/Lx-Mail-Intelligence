@@ -19,6 +19,15 @@ export interface FetchedEmail {
   subject: string
   date: string
   body: string
+  html?: string
+  uid?: string
+  uidValidity?: number
+  messageId?: string
+  inReplyTo?: string
+  references?: string
+  flags?: string[]
+  parseError?: string
+  attachments?: { filename: string; contentType: string; size: number; contentId?: string; inline?: boolean }[]
 }
 
 const requireWorker = () => {
