@@ -29,6 +29,8 @@ export default function ComposeDialog({ onClose }: Props) {
       const sent = await actions.sendEmailViaSmtp(recipient, subject.trim(), body)
       if (sent) onClose()
       else setError('The message could not be sent. Check your mailbox connection and try again.')
+    } catch (sendError) {
+      setError(sendError instanceof Error ? sendError.message : 'Unexpected error while sending. Please try again.')
     } finally {
       setSending(false)
     }
@@ -41,7 +43,7 @@ export default function ComposeDialog({ onClose }: Props) {
       <section className="compose-dialog" role="dialog" aria-modal="true" aria-labelledby="compose-title">
         <header className="compose-dialog__header">
           <div><p className="eyebrow">New message</p><h2 id="compose-title">Compose email</h2></div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={sending} aria-label="Close composer"><X size={18} /></button>
+          <button type="button" className="icon-button" onClick={() => { if (!sending) onClose() }} disabled={sending} aria-label="Close composer"><X size={18} /></button>
         </header>
         <form onSubmit={submit}>
           <label className="compose-field"><span>From</span><input value={state.emailAccount?.email ?? ''} readOnly /></label>
