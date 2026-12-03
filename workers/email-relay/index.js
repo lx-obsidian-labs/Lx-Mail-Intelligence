@@ -17,6 +17,7 @@
  */
 
 import { connect } from 'cloudflare:sockets'
+import { parseMimeMessage } from './mime.js'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -333,42 +334,34 @@ const openImapSession = async ({ host, port, secure, user, password }) => {
 
 const fetchViaImap = async ({ host, port, secure, user, password, limit }) => {
   const session = await openImapSession({ host, port, secure, user, password })
-
   try {
     const select = await session.command('SELECT INBOX')
-    if (!/\sOK\b/i.test(select)) throw new Error(`IMAP SELECT failed: ${select}`)
-
-    const search = await session.command('SEARCH ALL')
-    const searchLine = search.split('\n').find((line) => /^\* SEARCH/i.test(line)) || ''
-    let ids = searchLine
-      .replace(/^\* SEARCH/i, '')
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-    ids = ids.slice(-limit)
-
+    if (!/\\sOK\\b/i.test(select)) throw new Error('IMAP SELECT failed')
+    const uidValidity = Number(select.match(/UIDVALIDITY\\s+(\\d+)/i)?.[1] || 0)
+    const search = await session.command('UID SEARCH ALL')
+    const searchLine = search.split('\n').find((line) => /^\\* SEARCH/i.test(line)) || ''
+    const ids = searchLine.replace(/^\\* SEARCH/i, '').trim().split(/\\s+/).filter((value) => /^\\d+$/.test(value))
+      .slice(-Math.min(Math.max(Number(limit) || 20, 1), 50))
     const messages = []
-    for (const id of ids) {
-      const fetched = await session.command(
-        `FETCH ${id} (BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE)])`,
-      )
+    for (const uid of ids) {
+      const fetched = await session.command('UID FETCH ' + uid + ' (UID FLAGS INTERNALDATE BODY.PEEK[])')
+      const literalMatch = fetched.match(/\\u0002LX_LITERAL_START\\u0002([\\s\\S]*?)\\u0002LX_LITERAL_END\\u0002/)
+      if (!literalMatch) { messages.push({ id: uid, uid, uidValidity, body: '', parseError: 'Server returned no message literal' }); continue }
+      const parsed = parseMimeMessage(literalMatch[1])
+      const flags = fetched.match(/\\bFLAGS\\s+\\(([^)]*)\\)/i)?.[1]?.split(/\\s+/).filter(Boolean) || []
       messages.push({
-        id,
-        from: decodeMimeWords(extractHeader(fetched, 'from')),
-        to: decodeMimeWords(extractHeader(fetched, 'to')),
-        subject: decodeMimeWords(extractHeader(fetched, 'subject')) || '(No subject)',
-        date: extractHeader(fetched, 'date') || new Date().toISOString(),
-        body: '',
+        id: (uidValidity || 'inbox') + ':' + uid, uid, uidValidity,
+        from: parsed.headers.from, to: parsed.headers.to, cc: parsed.headers.cc, replyTo: parsed.headers.replyTo,
+        subject: parsed.headers.subject, date: parsed.headers.date || new Date().toISOString(),
+        messageId: parsed.headers.messageId, inReplyTo: parsed.headers.inReplyTo, references: parsed.headers.references,
+        flags, body: parsed.body, html: parsed.html,
+        attachments: parsed.attachments.map(({ filename, contentType, size, contentId, inline }) => ({ filename, contentType, size, contentId, inline })),
+        attachmentData: parsed.attachments,
       })
     }
-
-    return { success: true, messages }
-  } finally {
-    await session.logout()
-  }
+    return { success: true, uidValidity, messages }
+  } finally { await session.logout() }
 }
-
-// ---------------------------------------------------------------------------
 // HTTP handler
 // ---------------------------------------------------------------------------
 
