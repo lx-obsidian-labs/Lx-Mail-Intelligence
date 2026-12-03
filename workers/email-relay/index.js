@@ -168,7 +168,7 @@ const encodeHeader = (value) => {
 }
 
 const extractHeader = (raw, name) => {
-  const pattern = new RegExp(`^${name}:\\s*([^\\n]*(?:\\n[ \\t][^\\n]*)*)`, 'im')
+  const pattern = new RegExp(`^${name}:\s*([^\n]*(?:\n[ \\t][^\n]*)*)`, 'im')
   const match = raw.match(pattern)
   if (!match) return ''
   return match[1].replace(/\r/g, '').replace(/\n[ \t]+/g, ' ').trim()
@@ -492,10 +492,10 @@ export default {
         return err('email, to, and smtpHost are required')
       }
       const recipients = Array.isArray(to) ? to : [to]
-      if (recipients.length > 50 || recipients.some((address) => typeof address !== 'string' || !/^[^\\s<>@,;]+@[^\\s<>@,;]+\\.[^\\s<>@,;]+$/.test(address))) {
+      if (recipients.length > 50 || recipients.some((address) => typeof address !== 'string' || !/^[^\s<>@,;]+@[^\s<>@,;]+\\.[^\s<>@,;]+$/.test(address))) {
         return err('Recipients must be valid email addresses (maximum 50)')
       }
-      if (typeof subject !== 'string' || /[\\r\\n]/.test(subject)) return err('Invalid subject header')
+      if (typeof subject !== 'string' || /[\r\n]/.test(subject)) return err('Invalid subject header')
       if (String(messageBody ?? '').length > 1000000 || String(html ?? '').length > 1000000) return err('Message exceeds the 1 MB limit')
       if (!smtpPassword) {
         return err('Mailbox password is required (or configure SMTP_PASSWORD secret)')
