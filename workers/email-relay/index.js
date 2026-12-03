@@ -17,12 +17,33 @@
  */
 
 import { connect } from 'cloudflare:sockets'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { parseMimeMessage } from './mime.js'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const MODEL_VERSION = '1.2.0'
 const IO_TIMEOUT_MS = 15000
+let remoteJwks = null
+let remoteJwksUrl = ''
+
+const authenticateRequest = async (request, env) => {
+  const authorization = request.headers.get('Authorization') || ''
+  const match = /^Bearer\s+(.+)$/i.exec(authorization)
+  if (!match) return null
+  if (!env.NEON_AUTH_JWKS_URL || !env.NEON_AUTH_BASE_URL) {
+    throw new Error('Neon Auth verification is not configured on this Worker')
+  }
+  const jwksUrl = env.NEON_AUTH_JWKS_URL
+  if (!remoteJwks || remoteJwksUrl !== jwksUrl) {
+    remoteJwks = createRemoteJWKSet(new URL(jwksUrl))
+    remoteJwksUrl = jwksUrl
+  }
+  const issuer = new URL(env.NEON_AUTH_BASE_URL).origin
+  const { payload } = await jwtVerify(match[1], remoteJwks, { issuer, algorithms: ['EdDSA'] })
+  if (typeof payload.sub !== 'string' || !payload.sub) return null
+  return { userId: payload.sub, email: typeof payload.email === 'string' ? payload.email : undefined }
+}
 
 // Fail closed: only explicitly approved mail-server hostnames may be used.
 // Configure MAIL_SERVER_HOSTS as a comma-separated exact-host allowlist.
@@ -71,7 +92,7 @@ const corsPreflight = () =>
     headers: {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     },
   })
 
@@ -362,6 +383,16 @@ export default {
         smtpSecret: Boolean(env.SMTP_PASSWORD),
         imapSecret: Boolean(env.IMAP_PASSWORD),
       })
+    }
+
+    if (path.startsWith('/api/email/') && path !== '/api/email/health') {
+      try {
+        const identity = await authenticateRequest(request, env)
+        if (!identity) return err('Unauthorized', 401)
+      } catch (error) {
+        if (String(error.message).includes('not configured')) return err(error.message, 503)
+        return err('Unauthorized', 401)
+      }
     }
 
     let body = {}
