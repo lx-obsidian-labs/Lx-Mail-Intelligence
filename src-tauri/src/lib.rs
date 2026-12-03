@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
 // Email (SMTP / IMAP) — Tauri commands
@@ -45,7 +44,7 @@ pub struct TestConnectionResult {
 }
 
 #[tauri::command]
-pub async fn test_email_connection(
+async fn test_email_connection(
     account: EmailAccount,
 ) -> Result<TestConnectionResult, String> {
     let worker_url = std::env::var("CLOUDFLARE_WORKER_EMAIL_URL")
@@ -67,7 +66,7 @@ pub async fn test_email_connection(
 }
 
 #[tauri::command]
-pub async fn send_email(
+async fn send_email(
     req: SendEmailRequest,
 ) -> Result<SendEmailResult, String> {
     let worker_url = std::env::var("CLOUDFLARE_WORKER_EMAIL_URL")
@@ -89,7 +88,7 @@ pub async fn send_email(
 }
 
 #[tauri::command]
-pub async fn fetch_emails(
+async fn fetch_emails(
     email: String,
     imap_host: String,
     imap_port: u16,

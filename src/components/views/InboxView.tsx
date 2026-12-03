@@ -16,6 +16,7 @@ const filters: { id: FolderFilter; label: string }[] = [
 export default function InboxView() {
   const { state, actions } = useApp()
   const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
 
   const query = state.searchQuery.trim().toLowerCase()
   const visible = state.threads
@@ -158,10 +159,16 @@ export default function InboxView() {
 
             <form
               className="reply-composer"
-              onSubmit={(event) => {
+              onSubmit={async (event) => {
                 event.preventDefault()
-                actions.sendReply(selected.id, draft)
-                setDraft('')
+                if (!draft.trim() || sending) return
+                setSending(true)
+                try {
+                  const sent = await actions.sendReply(selected.id, draft)
+                  if (sent) setDraft('')
+                } finally {
+                  setSending(false)
+                }
               }}
             >
               <textarea
@@ -170,11 +177,20 @@ export default function InboxView() {
                 placeholder={`Reply to ${senderName(selected.participants[0] ?? '')}...`}
                 aria-label="Reply"
                 rows={2}
+                disabled={sending}
               />
               <div className="reply-composer__footer">
-                <span>Demo reply — added to this conversation only</span>
-                <button className="button button--primary button--small" type="submit" disabled={!draft.trim()}>
-                  Send <Send size={14} />
+                <span>
+                  {state.emailConnected
+                    ? `Sends from ${state.emailAccount?.email ?? 'your mailbox'}`
+                    : 'Demo reply — connect a mailbox to send for real'}
+                </span>
+                <button
+                  className="button button--primary button--small"
+                  type="submit"
+                  disabled={!draft.trim() || sending}
+                >
+                  {sending ? 'Sending…' : 'Send'} <Send size={14} />
                 </button>
               </div>
             </form>

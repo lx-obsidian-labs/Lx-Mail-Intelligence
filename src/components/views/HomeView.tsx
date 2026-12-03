@@ -22,7 +22,7 @@ export default function HomeView() {
       <div className="view-header">
         <div>
           <p className="eyebrow">{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p>
-          <h1>{greeting()}, Alex</h1>
+          <h1>{greeting()}, {(state.user?.name ?? 'Alex').split(' ')[0]}</h1>
           <p className="view-header__lead">Here's what's happening with your sales. Nothing to maintain, nothing to update.</p>
         </div>
         <button className="button button--primary" onClick={actions.focusAssistant}>

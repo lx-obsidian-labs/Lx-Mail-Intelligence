@@ -1,95 +1,137 @@
 import type { EmailAccount, EmailConfig, EmailMessage, EmailSendResult } from '../types'
 
-const getEnv = (key: string): string | undefined => {
-  // Vite exposes variables prefixed with VITE_ to the client.
-  // These values are injected at build time; never hard-code credentials here.
-  return (import.meta as { env: Record<string, string | undefined> }).env?.[key]
+const getEnv = (key: string): string | undefined =>
+  (import.meta as { env: Record<string, string | undefined> }).env?.[key]
+
+const WORKER_URL = (getEnv('VITE_CLOUDFLARE_WORKER_EMAIL_URL') ?? '').replace(/\/$/, '')
+
+export interface EmailTestResult {
+  success: boolean
+  smtp: boolean
+  imap: boolean
+  error?: string
 }
 
-const CLOUDFLARE_WORKER_URL = getEnv('VITE_CLOUDFLARE_WORKER_EMAIL_URL') ?? ''
+export interface FetchedEmail {
+  id: string
+  from: string
+  to?: string
+  subject: string
+  date: string
+  body: string
+}
 
-/**
- * Thin client wrapper around the Cloudflare email-relay Worker.
- * The Worker (not this app) holds SMTP/IMAP passwords in Cloudflare Secrets.
- * This module only sends the user's email address and message metadata.
- */
+const requireWorker = () => {
+  if (!WORKER_URL || WORKER_URL.includes('example.workers.dev')) {
+    throw new Error('Email relay is not configured. Set VITE_CLOUDFLARE_WORKER_EMAIL_URL.')
+  }
+}
+
+const request = async (path: string, payload: Record<string, unknown>) => {
+  requireWorker()
+  const response = await fetch(`${WORKER_URL}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(
+      String(data.error ?? data.message ?? `Email relay request failed (${response.status})`),
+    )
+  }
+  return data
+}
+
+const accountPayload = (account: EmailAccount) => ({
+  email: account.email || account.smtpUser || account.imapUser,
+  smtpHost: account.smtpHost,
+  smtpPort: account.smtpPort,
+  smtpSecure: account.smtpSecure,
+  imapHost: account.imapHost,
+  imapPort: account.imapPort,
+  imapSecure: account.imapSecure,
+})
+
 export const emailClient = {
-  /**
-   * Test whether the configured mail account can reach its SMTP/IMAP servers
-   * through the Cloudflare relay. Returns true when reachable.
-   */
-  async testConnection(account: EmailAccount): Promise<boolean> {
-    const response = await fetch(`${CLOUDFLARE_WORKER_URL}/api/email/test`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: account.email,
-        smtpHost: account.smtpHost,
-        smtpPort: account.smtpPort,
-        smtpSecure: account.smtpSecure,
-        imapHost: account.imapHost,
-        imapPort: account.imapPort,
-        imapSecure: account.imapSecure,
-      }),
-    })
-    return response.ok
+  isConfigured: () => Boolean(WORKER_URL) && !WORKER_URL.includes('example.workers.dev'),
+
+  async health(): Promise<{ ok: boolean; service: string; version: string }> {
+    requireWorker()
+    const response = await fetch(`${WORKER_URL}/api/email/health`)
+    if (!response.ok) throw new Error('Email relay is unavailable')
+    return response.json()
   },
 
   /**
-   * Send an email via SMTP through the Cloudflare relay.
-   * The password is looked up by the Worker from Cloudflare Secrets.
+   * Test SMTP + IMAP authentication through the relay. The mailbox password is
+   * sent directly to the Worker over HTTPS for this request only: it is not
+   * stored in-app, logged, or persisted between sessions.
    */
-  async sendEmail(account: EmailAccount, message: EmailMessage): Promise<EmailSendResult> {
-    const response = await fetch(`${CLOUDFLARE_WORKER_URL}/api/email/send`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: account.email,
+  async testConnection(account: EmailAccount, password: string): Promise<EmailTestResult> {
+    try {
+      const data = await request('/api/email/test', {
+        ...accountPayload(account),
+        smtpPassword: password,
+        imapPassword: password,
+      })
+      return {
+        success: Boolean(data.success),
+        smtp: Boolean(data.smtp),
+        imap: Boolean(data.imap),
+        error: data.smtpError || data.imapError || data.error || undefined,
+      }
+    } catch (error) {
+      return {
+        success: false,
+        smtp: false,
+        imap: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+
+  async sendEmail(
+    account: EmailAccount,
+    password: string,
+    message: EmailMessage,
+  ): Promise<EmailSendResult> {
+    try {
+      const data = await request('/api/email/send', {
+        ...accountPayload(account),
+        smtpPassword: password,
         to: message.to,
         subject: message.subject,
         body: message.body,
         html: message.html,
-        attachments: message.attachments ?? [],
-      }),
+      })
+      return {
+        success: Boolean(data.success),
+        messageId: data.messageId,
+        accepted: data.accepted ?? [],
+        rejected: data.rejected ?? [],
+      }
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+
+  async fetchMessages(
+    account: EmailAccount,
+    password: string,
+    limit = 20,
+  ): Promise<FetchedEmail[]> {
+    const data = await request('/api/email/fetch', {
+      ...accountPayload(account),
+      imapPassword: password,
+      limit,
     })
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}))
-      return { success: false, error: error.message ?? 'Failed to send email' }
-    }
-
-    const result = await response.json()
-    return {
-      success: true,
-      messageId: result.messageId,
-      accepted: result.accepted ?? [],
-      rejected: result.rejected ?? [],
-    }
+    return (data.messages ?? []) as FetchedEmail[]
   },
 
-  /**
-   * Fetch recent messages from an IMAP inbox via the Cloudflare relay.
-   */
-  async fetchMessages(account: EmailAccount, limit = 50): Promise<EmailMessage[]> {
-    const response = await fetch(
-      `${CLOUDFLARE_WORKER_URL}/api/email/fetch?email=${encodeURIComponent(account.email)}&limit=${limit}`,
-      {
-        method: 'GET',
-        headers: { 'Content-Type': 'application/json' },
-      },
-    )
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch messages: ${response.status}`)
-    }
-
-    const data = await response.json()
-    return data.messages ?? []
-  },
-
-  /**
-   * Build an EmailConfig from environment variables (hosts/ports only — no passwords).
-   */
   buildConfigFromEnv(): EmailConfig {
     return {
       smtpHost: getEnv('VITE_SMTP_HOST') ?? '',

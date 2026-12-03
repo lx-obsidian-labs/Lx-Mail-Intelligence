@@ -2,6 +2,14 @@ export type View = 'home' | 'inbox' | 'intelligence' | 'relationships' | 'themes
 
 export type ThemeMode = 'light' | 'dark'
 
+export interface AuthUser {
+  id: string
+  name: string
+  email: string
+  createdAt: string
+  demo?: boolean
+}
+
 export interface Toast {
   id: string
   message: string
@@ -54,6 +62,7 @@ export interface Thread {
   messages: Message[]
   tags: string[]
   archived?: boolean
+  participantEmails?: string[]
 }
 
 export interface Insight {
@@ -82,6 +91,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant'
   text: string
   threadRefs?: string[]
+  status?: 'live' | 'local'
+  model?: string
 }
 
 export type OnboardingStep = 'workspace' | 'connect' | 'learning'

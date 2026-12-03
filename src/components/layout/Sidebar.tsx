@@ -17,6 +17,8 @@ export default function Sidebar() {
   const { state, actions } = useApp()
   const openInsights = state.insights.filter((insight) => insight.status === 'open').length
   const unread = state.threads.filter((thread) => thread.unread).length
+  const userName = state.user?.name ?? USER.name
+  const userEmail = state.user?.email ?? USER.email
 
   const counts: Partial<Record<View, number>> = {
     inbox: unread,
@@ -41,7 +43,9 @@ export default function Sidebar() {
         <div className="workspace-chip">
           <span className="workspace-chip__label">Workspace</span>
           <strong>{state.workspaceName}</strong>
-          <span className="workspace-chip__meta">1 mailbox connected</span>
+          <span className="workspace-chip__meta">
+            {state.emailConnected ? '1 mailbox connected' : `${state.threads.length} conversations mapped`}
+          </span>
         </div>
       )}
 
@@ -80,14 +84,14 @@ export default function Sidebar() {
             <span className="learning-status__dot" />
             <div>
               <strong>Intelligence is on</strong>
-              <small>42 conversations mapped</small>
+              <small>{state.threads.length} conversations mapped</small>
             </div>
           </div>
           <div className="sidebar__user">
-            <Avatar name={USER.name} color={USER.color} size="sm" />
+            <Avatar name={userName} color={USER.color} size="sm" />
             <div className="sidebar__user-text">
-              <strong>{USER.name}</strong>
-              <small>{USER.email}</small>
+              <strong>{userName}</strong>
+              <small>{userEmail}</small>
             </div>
             <button className="icon-button" onClick={actions.signOut} aria-label="Sign out" title="Sign out">
               <LogOut size={16} />

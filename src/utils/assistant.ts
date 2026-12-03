@@ -9,14 +9,14 @@ export const answerQuestion = (query: string, threads: Thread[], insights: Insig
 
   if (/quot|pric|proposal|estimate|cost|revenue/.test(q)) {
     return linked(
-      `Three conversations involve pricing right now. The most urgent is "Quotation — Q1 brand refresh" with Maya Chen — she asked for two extra workshops and is ready to approve before the end of the week. Tomás Silva is also waiting on a tier comparison, and Priya Nair asked for a six-site estimate.`,
+      'Three conversations involve pricing right now. The most urgent is "Quotation — Q1 brand refresh" with Maya Chen — she asked for two extra workshops and is ready to approve before the end of the week. Tomás Silva is also waiting on a tier comparison, and Priya Nair asked for a six-site estimate.',
       ['t1', 't8', 't6'],
     )
   }
 
   if (/risk|block|legal|overdue|unpaid|problem/.test(q)) {
     return linked(
-      `Two risks need attention. James Whitfield flagged the liability language in section 7 twice, which is blocking signature. Invoice 2048 with Atlas Works is nine days overdue with no confirmed payment date. I would escalate the contract to legal and follow up with finance.`,
+      'Two risks need attention. James Whitfield flagged the liability language in section 7 twice, which is blocking signature. Invoice 2048 with Atlas Works is nine days overdue with no confirmed payment date. I would escalate the contract to legal and follow up with finance.',
       ['t4', 't5'],
     )
   }
@@ -30,14 +30,14 @@ export const answerQuestion = (query: string, threads: Thread[], insights: Insig
 
   if (/renew|license|seat|budget/.test(q)) {
     return linked(
-      `Vertex Logistics is the renewal to watch. Daniel Okafor expects budget approval in March and asked for a proposal with the additional seat tier. The relationship is active, with 74% strength and last contact 19 hours ago.`,
+      'Vertex Logistics is the renewal to watch. Daniel Okafor expects budget approval in March and asked for a proposal with the additional seat tier. The relationship is active, with 74% strength and last contact 19 hours ago.',
       ['t2'],
     )
   }
 
   if (/relationship|contact|client|customer|maya|sofia|daniel|james|priya/.test(q)) {
     return linked(
-      `Your strongest relationship is Sofia Reyes at Brightline Media, at 91% strength. Maya Chen is the most active right now with an open quotation. James Whitfield needs escalation on the contract. Open Relationships to see the full history and themes for each person.`,
+      'Your strongest relationship is Sofia Reyes at Brightline Media, at 91% strength. Maya Chen is the most active right now with an open quotation. James Whitfield needs escalation on the contract. Open Relationships to see the full history and themes for each person.',
       ['t3', 't1', 't4'],
     )
   }

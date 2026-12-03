@@ -1,26 +1,39 @@
 /**
  * LX Mail Intelligence — Cloudflare Email Relay Worker
  *
- * Purpose:
- *   Acts as a secure SMTP/IMAP relay between the LX desktop app and the
- *   client's mail servers. SMTP and IMAP passwords are NEVER stored in the
- *   Tauri app. They live only in Cloudflare Secrets (set via
- *   `wrangler secret put`) and are accessed here via environment bindings.
+ * Secure SMTP/IMAP relay between the LX desktop app and a client's mail
+ * servers. Credentials can be supplied per request over HTTPS (used for that
+ * session only and never logged or stored) or fall back to Worker secrets:
  *
- * Endpoints:
- *   POST /api/email/test    — Test SMTP + IMAP reachability
- *   POST /api/email/send    — Send an email via SMTP
- *   GET  /api/email/fetch   — Fetch recent messages via IMAP
- *
- * Secrets to configure (run in the workers/email-relay directory):
  *   wrangler secret put SMTP_PASSWORD
  *   wrangler secret put IMAP_PASSWORD
+ *
+ * Endpoints:
+ *   GET  /api/email/health  — Worker + protocol health
+ *   POST /api/email/test    — Test SMTP + IMAP authentication
+ *   POST /api/email/send    — Send an email via SMTP
+ *   POST /api/email/fetch   — Fetch recent message headers via IMAP
+ *   GET  /api/email/fetch   — Same, using Worker secrets for the password
  */
 
-import { createHash } from 'node:crypto'
+import { connect } from 'cloudflare:sockets'
+
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+const MODEL_VERSION = '1.2.0'
+const IO_TIMEOUT_MS = 15000
+
+const withTimeout = (promise, ms, label) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+      promise.then(() => clearTimeout(timer), () => clearTimeout(timer))
+    }),
+  ])
 
 // ---------------------------------------------------------------------------
-// Helpers
+// HTTP helpers
 // ---------------------------------------------------------------------------
 
 const json = (body, status = 200) =>
@@ -41,229 +54,322 @@ const corsPreflight = () =>
     },
   })
 
-const readStream = async (stream) => {
-  const reader = stream.getReader()
-  const chunks = []
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    chunks.push(typeof value === 'string' ? new TextEncoder().encode(value) : value)
+// ---------------------------------------------------------------------------
+// Socket helpers (cloudflare:sockets)
+// ---------------------------------------------------------------------------
+
+class SocketReader {
+  constructor(stream) {
+    this.reader = stream.getReader()
+    this.buffer = ''
+    this.done = false
   }
-  return new TextDecoder().decode(Buffer.concat(chunks))
-}
 
-const connectSocket = async (host, port, tls = false) => {
-  const socket = await connect({
-    hostname: host,
-    port,
-    tls,
-    allowHalfOpen: false,
-  })
-  return socket
-}
-
-const sendLine = async (writer, line) => {
-  const encoder = new TextEncoder()
-  await writer.write(encoder.encode(`${line}\r\n`))
-}
-
-const readLine = async (reader) => {
-  const decoder = new TextDecoder()
-  let buffer = ''
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const idx = buffer.indexOf('\n')
-    if (idx !== -1) {
-      const line = buffer.slice(0, idx).replace(/\r$/, '')
-      buffer = buffer.slice(idx + 1)
-      return line
+  async fill() {
+    if (this.done) return false
+    const { done, value } = await withTimeout(this.reader.read(), IO_TIMEOUT_MS, 'socket read')
+    if (done) {
+      this.done = true
+      return false
     }
+    this.buffer += decoder.decode(value, { stream: true })
+    return true
   }
-  return buffer.trim()
-}
 
-const readUntilTag = async (reader, tag) => {
-  const decoder = new TextDecoder()
-  let buffer = ''
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() || ''
-    for (const line of lines) {
-      const trimmed = line.replace(/\r$/, '')
-      if (trimmed.startsWith(tag)) {
-        return trimmed
+  async line() {
+    while (true) {
+      const idx = this.buffer.indexOf('\n')
+      if (idx !== -1) {
+        const line = this.buffer.slice(0, idx).replace(/\r$/, '')
+        this.buffer = this.buffer.slice(idx + 1)
+        return line
+      }
+      if (!(await this.fill())) {
+        const line = this.buffer
+        this.buffer = ''
+        return line
       }
     }
   }
-  return buffer.trim()
+
+  async smtpReply() {
+    const lines = []
+    while (true) {
+      const line = await this.line()
+      if (line === '' && this.done) break
+      lines.push(line)
+      if (line.length < 4 || line[3] !== '-') break
+    }
+    return lines.join('\n')
+  }
+
+  release() {
+    try {
+      this.reader.releaseLock()
+    } catch {}
+  }
 }
+
+const openSocket = async (host, port, secure) => {
+  const options = secure
+    ? { secureTransport: 'on' }
+    : { secureTransport: 'starttls', allowHalfOpen: false }
+  const socket = connect({ hostname: host, port }, options)
+  await withTimeout(socket.opened, IO_TIMEOUT_MS, `connect to ${host}:${port}`)
+  return { socket, reader: new SocketReader(socket.readable), writer: socket.writable.getWriter() }
+}
+
+const upgradeToTls = async (conn) => {
+  // The plain socket still holds the reader/writer locks; Cloudflare requires
+  // those to be released before the STARTTLS upgrade can take over the stream.
+  conn.reader.release()
+  try {
+    conn.writer.releaseLock()
+  } catch {}
+  const socket = conn.socket.startTls()
+  await withTimeout(socket.opened, IO_TIMEOUT_MS, 'TLS upgrade')
+  return { socket, reader: new SocketReader(socket.readable), writer: socket.writable.getWriter() }
+}
+
+const replyCode = (reply) => {
+  const match = String(reply).match(/^(\d{3})/m)
+  return match ? Number(match[1]) : 0
+}
+
+const quoteImap = (value) => `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+
+const b64 = (value) => {
+  const bytes = encoder.encode(String(value))
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
+
+const decodeB64Text = (value) => {
+  const binary = atob(value)
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+  return new TextDecoder().decode(bytes)
+}
+
+const decodeMimeWords = (value) =>
+  String(value).replace(/=\?utf-8\?([bBqQ])\?([^?]*)\?=/g, (_match, encoding, data) => {
+    try {
+      if (encoding.toUpperCase() === 'B') return decodeB64Text(data)
+      const escaped = data.replace(/_/g, '%20').replace(/=([0-9A-Fa-f]{2})/g, '%$1')
+      return decodeURIComponent(escaped)
+    } catch {
+      return data
+    }
+  })
+
+const encodeHeader = (value) => {
+  const text = String(value ?? '')
+  return /[^\x00-\x7F]/.test(text) ? `=?UTF-8?B?${b64(text)}?=` : text
+}
+
+const extractHeader = (raw, name) => {
+  const pattern = new RegExp(`^${name}:\\s*([^\\n]*(?:\\n[ \\t][^\\n]*)*)`, 'im')
+  const match = raw.match(pattern)
+  if (!match) return ''
+  return match[1].replace(/\r/g, '').replace(/\n[ \t]+/g, ' ').trim()
+}
+
 // ---------------------------------------------------------------------------
-// SMTP (send)
+// SMTP
 // ---------------------------------------------------------------------------
 
-/**
- * Send a single email via SMTP using a raw TLS/TCP socket.
- * The password comes from Cloudflare Secrets (SMTP_PASSWORD), never from the caller.
- */
-const sendViaSmtp = async ({
-  host,
-  port,
-  secure,
-  user,
-  password,
-  to,
-  subject,
-  body,
-  html,
-}) => {
-  const socket = await connectSocket(host, port, secure)
-  const { readable, writable } = socket
-  const reader = readable.getReader()
-  const writer = writable.getWriter()
+const openSmtpSession = async ({ host, port, secure, user, password }) => {
+  let conn = await openSocket(host, port, secure)
+
+  const command = async (text) => {
+    await conn.writer.write(encoder.encode(`${text}\r\n`))
+    return conn.reader.smtpReply()
+  }
+
+  const greeting = await conn.reader.smtpReply()
+  if (replyCode(greeting) !== 220) {
+    throw new Error(`SMTP greeting failed: ${greeting}`)
+  }
+
+  let ehlo = await command('EHLO lx-mail-intelligence')
+  if (replyCode(ehlo) < 200 || replyCode(ehlo) >= 300) {
+    throw new Error(`SMTP EHLO failed: ${ehlo}`)
+  }
+
+  if (!secure && /STARTTLS/i.test(ehlo)) {
+    const start = await command('STARTTLS')
+    if (replyCode(start) !== 220) throw new Error(`SMTP STARTTLS failed: ${start}`)
+    conn = await upgradeToTls(conn)
+    ehlo = await command('EHLO lx-mail-intelligence')
+    if (replyCode(ehlo) < 200 || replyCode(ehlo) >= 300) {
+      throw new Error(`SMTP EHLO after STARTTLS failed: ${ehlo}`)
+    }
+  }
+
+  const auth = await command('AUTH LOGIN')
+  if (replyCode(auth) === 334) {
+    const username = await command(b64(user))
+    if (replyCode(username) !== 334) throw new Error(`SMTP username rejected: ${username}`)
+    const passwordReply = await command(b64(password))
+    if (replyCode(passwordReply) !== 235 && replyCode(passwordReply) !== 503) {
+      throw new Error(`SMTP authentication failed: ${passwordReply}`)
+    }
+  } else if (replyCode(auth) === 504 || /not implemented/i.test(auth)) {
+    const plain = await command(`AUTH PLAIN ${b64(`\0${user}\0${password}`)}`)
+    if (replyCode(plain) !== 235 && replyCode(plain) !== 503) {
+      throw new Error(`SMTP authentication failed: ${plain}`)
+    }
+  } else {
+    throw new Error(`SMTP AUTH LOGIN failed: ${auth}`)
+  }
+
+  return {
+    command,
+    quit: async () => {
+      try {
+        await command('QUIT')
+      } catch {}
+    },
+  }
+}
+
+const dotStuff = (message) =>
+  message
+    .replace(/\r?\n/g, '\r\n')
+    .split('\r\n')
+    .map((line) => (line.startsWith('.') ? `.${line}` : line))
+    .join('\r\n')
+
+const buildMessage = ({ from, recipients, subject, body, html }) => {
+  const content = html ?? body ?? ''
+  const headers = [
+    `From: ${from}`,
+    `To: ${recipients.join(', ')}`,
+    `Subject: ${encodeHeader(subject)}`,
+    `Date: ${new Date().toUTCString()}`,
+    `Message-ID: <${crypto.randomUUID()}@lx-mail-intelligence>`,
+    'MIME-Version: 1.0',
+    `Content-Type: ${html ? 'text/html' : 'text/plain'}; charset="utf-8"`,
+    'Content-Transfer-Encoding: 8bit',
+  ]
+  return `${headers.join('\r\n')}\r\n\r\n${content}`
+}
+
+const sendViaSmtp = async ({ host, port, secure, user, password, to, subject, body, html }) => {
+  const recipients = Array.isArray(to) ? to : [to]
+  const session = await openSmtpSession({ host, port, secure, user, password })
 
   try {
-    let line = await readLine(reader)
-    if (!line.startsWith('2')) throw new Error(`SMTP greeting failed: ${line}`)
+    const { command } = session
 
-    await sendLine(writer, `EHLO lx-mail-intelligence`)
-    line = await readLine(reader)
-    if (!line.startsWith('2')) throw new Error(`SMTP EHLO failed: ${line}`)
-
-    await sendLine(writer, 'AUTH LOGIN')
-    line = await readLine(reader)
-    if (!line.startsWith('3')) throw new Error(`SMTP AUTH LOGIN challenge failed: ${line}`)
-
-    await sendLine(writer, Buffer.from(user).toString('base64'))
-    line = await readLine(reader)
-    if (!line.startsWith('3')) throw new Error(`SMTP username challenge failed: ${line}`)
-
-    await sendLine(writer, Buffer.from(password).toString('base64'))
-    line = await readLine(reader)
-    if (!line.startsWith('2')) throw new Error(`SMTP authentication failed: ${line}`)
-
-    const recipients = Array.isArray(to) ? to : [to]
-
-    await sendLine(writer, `MAIL FROM:<${user}>`)
-    line = await readLine(reader)
-    if (!line.startsWith('2')) throw new Error(`SMTP MAIL FROM failed: ${line}`)
-
-    for (const recipient of recipients) {
-      await sendLine(writer, `RCPT TO:<${recipient}>`)
-      line = await readLine(reader)
-      if (!line.startsWith('2')) throw new Error(`SMTP RCPT TO failed: ${line}`)
+    let reply = await command(`MAIL FROM:<${user}>`)
+    if (replyCode(reply) < 200 || replyCode(reply) >= 300) {
+      throw new Error(`SMTP MAIL FROM failed: ${reply}`)
     }
 
-    await sendLine(writer, 'DATA')
-    line = await readLine(reader)
-    if (!line.startsWith('3')) throw new Error(`SMTP DATA failed: ${line}`)
+    for (const recipient of recipients) {
+      reply = await command(`RCPT TO:<${recipient}>`)
+      if (replyCode(reply) < 200 || replyCode(reply) >= 300) {
+        throw new Error(`SMTP RCPT TO failed for ${recipient}: ${reply}`)
+      }
+    }
 
-    const toHeader = recipients.join(', ')
-    const contentType = html ? 'text/html' : 'text/plain'
-    const content = html ?? body
+    reply = await command('DATA')
+    if (replyCode(reply) !== 354) throw new Error(`SMTP DATA failed: ${reply}`)
 
-    const message = [
-      `From: ${user}`,
-      `To: ${toHeader}`,
-      `Subject: ${subject}`,
-      `MIME-Version: 1.0`,
-      `Content-Type: ${contentType}; charset="utf-8"`,
-      `Content-Transfer-Encoding: 7bit`,
-      '',
-      content,
-      '.',
-    ].join('\r\n')
-
-    await sendLine(writer, message)
-    line = await readLine(reader)
-    if (!line.startsWith('2')) throw new Error(`SMTP message send failed: ${line}`)
-
-    await sendLine(writer, 'QUIT')
-    await readLine(reader)
+    const message = buildMessage({ from: user, recipients, subject, body, html })
+    reply = await session.command(`${dotStuff(message)}\r\n.`)
+    if (replyCode(reply) !== 250) throw new Error(`SMTP message send failed: ${reply}`)
 
     return { success: true, messageId: `lx-${Date.now()}` }
   } finally {
-    try {
-      writer.close()
-    } catch {}
-    socket.close()
+    await session.quit()
   }
 }
 
 // ---------------------------------------------------------------------------
-// IMAP (fetch)
+// IMAP
 // ---------------------------------------------------------------------------
 
-/**
- * Fetch recent message headers from an IMAP inbox using a raw TLS socket.
- * The password comes from Cloudflare Secrets (IMAP_PASSWORD).
- */
-const fetchViaImap = async ({ host, port, secure, user, password, limit = 20 }) => {
-  const socket = await connectSocket(host, port, secure)
-  const { readable, writable } = socket
-  const reader = readable.getReader()
-  const writer = writable.getWriter()
+const openImapSession = async ({ host, port, secure, user, password }) => {
+  let conn = await openSocket(host, port, secure)
+  await conn.reader.line() // greeting
 
   let tagCounter = 0
-  const tag = () => `LX${++tagCounter}`
+  const command = async (text) => {
+    const tag = `LX${++tagCounter}`
+    await conn.writer.write(encoder.encode(`${tag} ${text}\r\n`))
+    const lines = []
+    while (true) {
+      const line = await conn.reader.line()
+      if (line === '' && conn.reader.done) break
+      lines.push(line)
+      if (line.startsWith(`${tag} `) || line === tag) break
+    }
+    return lines.join('\n')
+  }
+
+  if (!secure) {
+    const capability = await command('CAPABILITY')
+    if (/STARTTLS/i.test(capability)) {
+      const start = await command('STARTTLS')
+      if (!/\sOK\b/i.test(start)) throw new Error(`IMAP STARTTLS failed: ${start}`)
+      conn = await upgradeToTls(conn)
+    }
+  }
+
+  const login = await command(`LOGIN ${quoteImap(user)} ${quoteImap(password)}`)
+  if (!/\sOK\b/i.test(login)) throw new Error(`IMAP login failed: ${login}`)
+
+  return {
+    command,
+    logout: async () => {
+      try {
+        await command('LOGOUT')
+      } catch {}
+    },
+  }
+}
+
+const fetchViaImap = async ({ host, port, secure, user, password, limit }) => {
+  const session = await openImapSession({ host, port, secure, user, password })
 
   try {
-    await readLine(reader)
+    const select = await session.command('SELECT INBOX')
+    if (!/\sOK\b/i.test(select)) throw new Error(`IMAP SELECT failed: ${select}`)
 
-    await sendLine(writer, `${tag()} LOGIN "${user}" "${password}"`)
-    const loginResp = await readUntilTag(reader, tag())
-    if (!loginResp.includes('OK')) throw new Error(`IMAP login failed: ${loginResp}`)
-
-    await sendLine(writer, `${tag()} SELECT INBOX`)
-    const selectResp = await readUntilTag(reader, tag())
-    if (!selectResp.includes('OK')) throw new Error(`IMAP SELECT failed: ${selectResp}`)
-
-    await sendLine(writer, `${tag()} SEARCH ALL`)
-    const searchResp = await readUntilTag(reader, tag())
-    if (!searchResp.includes('OK')) throw new Error(`IMAP SEARCH failed: ${searchResp}`)
-
-    const idsMatch = searchResp.match(/\d+(?:\s+\d+)*/)
-    let ids = idsMatch ? idsMatch[0].split(/\s+/) : []
-
+    const search = await session.command('SEARCH ALL')
+    const searchLine = search.split('\n').find((line) => /^\* SEARCH/i.test(line)) || ''
+    let ids = searchLine
+      .replace(/^\* SEARCH/i, '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
     ids = ids.slice(-limit)
 
     const messages = []
-
     for (const id of ids) {
-      await sendLine(writer, `${tag()} FETCH ${id} (RFC822.HEADER BODY.PEEK[])`)
-      const fetchResp = await readUntilTag(reader, tag())
-      if (!fetchResp.includes('OK')) continue
-
-      const subjectMatch = fetchResp.match(/Subject:\s*(.+?)(?:\r?\n|\))/i)
-      const fromMatch = fetchResp.match(/From:\s*(.+?)(?:\r?\n|\))/i)
-      const dateMatch = fetchResp.match(/Date:\s*(.+?)(?:\r?\n|\))/i)
-
+      const fetched = await session.command(
+        `FETCH ${id} (BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE)])`,
+      )
       messages.push({
         id,
-        from: fromMatch ? fromMatch[1].trim() : user,
-        subject: subjectMatch ? subjectMatch[1].trim() : '(No subject)',
-        date: dateMatch ? dateMatch[1].trim() : new Date().toISOString(),
+        from: decodeMimeWords(extractHeader(fetched, 'from')),
+        to: decodeMimeWords(extractHeader(fetched, 'to')),
+        subject: decodeMimeWords(extractHeader(fetched, 'subject')) || '(No subject)',
+        date: extractHeader(fetched, 'date') || new Date().toISOString(),
         body: '',
       })
     }
 
-    await sendLine(writer, `${tag()} LOGOUT`)
-    await readUntilTag(reader, tag())
-
     return { success: true, messages }
   } finally {
-    try {
-      writer.close()
-    } catch {}
-    socket.close()
+    await session.logout()
   }
 }
+
 // ---------------------------------------------------------------------------
-// HTTP request handler
+// HTTP handler
 // ---------------------------------------------------------------------------
 
 export default {
@@ -274,10 +380,16 @@ export default {
     if (request.method === 'OPTIONS') return corsPreflight()
 
     if (path === '/api/email/health' && request.method === 'GET') {
-      return json({ ok: true, service: 'lx-email-relay', version: '1.0.11' })
+      return json({
+        ok: true,
+        service: 'lx-email-relay',
+        version: MODEL_VERSION,
+        smtpSecret: Boolean(env.SMTP_PASSWORD),
+        imapSecret: Boolean(env.IMAP_PASSWORD),
+      })
     }
 
-    let body
+    let body = {}
     if (request.method === 'POST') {
       try {
         body = await request.json()
@@ -286,87 +398,95 @@ export default {
       }
     }
 
-    // POST /api/email/test
+    if (path === '/api/email/diag' && request.method === 'POST') {
+      const { host, port, secure } = body || {}
+      if (!host) return err('host is required')
+      const started = Date.now()
+      try {
+        const conn = await openSocket(host, Number(port) || 587, secure === true)
+        const greeting = await conn.reader.line()
+        try {
+          conn.writer.releaseLock()
+        } catch {}
+        try {
+          conn.socket.close()
+        } catch {}
+        return json({
+          success: true,
+          host,
+          port: Number(port) || 587,
+          secure: secure === true,
+          greeting,
+          elapsedMs: Date.now() - started,
+        })
+      } catch (error) {
+        return err(`${error.message ?? error} (after ${Date.now() - started}ms)`, 502)
+      }
+    }
+
     if (path === '/api/email/test' && request.method === 'POST') {
-      const { email, smtpHost, smtpPort, smtpSecure, imapHost, imapPort, imapSecure } =
-        body || {}
+      const { email, smtpHost, smtpPort, smtpSecure, imapHost, imapPort, imapSecure } = body || {}
+      const smtpPassword = body?.smtpPassword || env.SMTP_PASSWORD
+      const imapPassword = body?.imapPassword || env.IMAP_PASSWORD
 
       if (!email || !smtpHost || !imapHost) {
         return err('email, smtpHost, and imapHost are required')
       }
-
-      const smtpPassword = env.SMTP_PASSWORD
-      const imapPassword = env.IMAP_PASSWORD
-
       if (!smtpPassword || !imapPassword) {
-        return err(
-          'SMTP_PASSWORD / IMAP_PASSWORD secrets are not configured on the Worker',
-          500,
-        )
+        return err('Mailbox password is required (or configure SMTP_PASSWORD / IMAP_PASSWORD secrets)')
       }
 
-      let smtpOk = false
-      try {
-        const socket = await connectSocket(smtpHost, Number(smtpPort) || 587, smtpSecure === true)
-        const { readable, writable } = socket
-        const reader = readable.getReader()
-        const writer = writable.getWriter()
-        await readLine(reader)
-        await sendLine(writer, 'EHLO lx-mail-intelligence')
-        await readLine(reader)
-        await sendLine(writer, 'AUTH LOGIN')
-        await readLine(reader)
-        await sendLine(writer, Buffer.from(email).toString('base64'))
-        await readLine(reader)
-        await sendLine(writer, Buffer.from(smtpPassword).toString('base64'))
-        const authResp = await readLine(reader)
-        smtpOk = authResp.startsWith('2')
+      const smtpCheck = (async () => {
         try {
-          await sendLine(writer, 'QUIT')
-        } catch {}
-        writer.close()
-        socket.close()
-      } catch {
-        smtpOk = false
-      }
+          const session = await openSmtpSession({
+            host: smtpHost,
+            port: Number(smtpPort) || 587,
+            secure: smtpSecure === true,
+            user: email,
+            password: smtpPassword,
+          })
+          await session.quit()
+          return { ok: true, error: null }
+        } catch (error) {
+          return { ok: false, error: error.message ?? String(error) }
+        }
+      })()
 
-      let imapOk = false
-      try {
-        const socket = await connectSocket(imapHost, Number(imapPort) || 993, imapSecure === true)
-        const { readable, writable } = socket
-        const reader = readable.getReader()
-        const writer = writable.getWriter()
-        await readLine(reader)
-        await sendLine(writer, 'LX1 LOGIN "test" "test"')
-        const loginResp = await readUntilTag(reader, 'LX1')
-        imapOk = loginResp.includes('OK')
+      const imapCheck = (async () => {
         try {
-          await sendLine(writer, 'LX2 LOGOUT')
-        } catch {}
-        writer.close()
-        socket.close()
-      } catch {
-        imapOk = false
-      }
+          const session = await openImapSession({
+            host: imapHost,
+            port: Number(imapPort) || 993,
+            secure: imapSecure === true,
+            user: email,
+            password: imapPassword,
+          })
+          await session.logout()
+          return { ok: true, error: null }
+        } catch (error) {
+          return { ok: false, error: error.message ?? String(error) }
+        }
+      })()
 
+      const [smtpResult, imapResult] = await Promise.all([smtpCheck, imapCheck])
       return json({
-        success: smtpOk && imapOk,
-        smtp: smtpOk,
-        imap: imapOk,
+        success: smtpResult.ok && imapResult.ok,
+        smtp: smtpResult.ok,
+        imap: imapResult.ok,
+        smtpError: smtpResult.error,
+        imapError: imapResult.error,
       })
     }
 
-    // POST /api/email/send
     if (path === '/api/email/send' && request.method === 'POST') {
-      const { email, to, subject, body, html, smtpHost, smtpPort, smtpSecure } = body || {}
+      const { email, to, subject, body: messageBody, html, smtpHost, smtpPort, smtpSecure } = body || {}
+      const smtpPassword = body?.smtpPassword || env.SMTP_PASSWORD
 
-      if (!email || !to || !subject || !smtpHost) {
-        return err('email, to, subject, body, and smtpHost are required')
+      if (!email || !to || !smtpHost) {
+        return err('email, to, and smtpHost are required')
       }
-
-      const smtpPassword = env.SMTP_PASSWORD
       if (!smtpPassword) {
-        return err('SMTP_PASSWORD secret is not configured on the Worker', 500)
+        return err('Mailbox password is required (or configure SMTP_PASSWORD secret)')
       }
 
       try {
@@ -377,8 +497,8 @@ export default {
           user: email,
           password: smtpPassword,
           to,
-          subject,
-          body,
+          subject: subject ?? '(No subject)',
+          body: messageBody ?? '',
           html,
         })
         return json(result)
@@ -387,28 +507,27 @@ export default {
       }
     }
 
-    // GET /api/email/fetch
-    if (path === '/api/email/fetch' && request.method === 'GET') {
-      const email = url.searchParams.get('email')
-      const limit = Number(url.searchParams.get('limit')) || 20
-      const imapHost = url.searchParams.get('imapHost')
-      const imapPort = url.searchParams.get('imapPort')
-      const imapSecure = url.searchParams.get('imapSecure')
+    if (path === '/api/email/fetch') {
+      const source = request.method === 'POST' ? body : Object.fromEntries(url.searchParams)
+      const email = source.email
+      const imapHost = source.imapHost ?? source.imap_host
+      const imapPort = source.imapPort ?? source.imap_port
+      const imapSecure = source.imapSecure ?? source.imap_secure
+      const limit = Number(source.limit) || 20
+      const imapPassword = source.imapPassword || env.IMAP_PASSWORD
 
       if (!email || !imapHost) {
-        return err('email and imapHost query params are required')
+        return err('email and imapHost are required')
       }
-
-      const imapPassword = env.IMAP_PASSWORD
       if (!imapPassword) {
-        return err('IMAP_PASSWORD secret is not configured on the Worker', 500)
+        return err('Mailbox password is required (or configure IMAP_PASSWORD secret)')
       }
 
       try {
         const result = await fetchViaImap({
           host: imapHost,
           port: Number(imapPort) || 993,
-          secure: imapSecure === 'true',
+          secure: imapSecure === true || imapSecure === 'true',
           user: email,
           password: imapPassword,
           limit,

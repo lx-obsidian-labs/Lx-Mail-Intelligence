@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowLeft, Mail, Send, ShieldCheck, Sparkles } from 'lucide-react'
+import { ArrowLeft, Download, Mail, Send, ShieldCheck, Sparkles } from 'lucide-react'
 import { useApp } from '../../state/AppContext'
 import type { EmailAccount } from '../../types'
 import {
@@ -23,12 +23,14 @@ export default function SettingsView() {
   const [imapPort, setImapPort] = useState(state.emailConfig?.imapPort ?? 993)
   const [imapSecure, setImapSecure] = useState(state.emailConfig?.imapSecure ?? true)
   const [imapUser, setImapUser] = useState(state.emailConfig?.imapUser ?? '')
+  const [password, setPassword] = useState('')
   const [status, setStatus] = useState<'idle' | 'testing' | 'connected' | 'error'>('idle')
   const [statusMessage, setStatusMessage] = useState('')
+  const [fetchLimit, setFetchLimit] = useState(20)
 
   const handleConnect = async () => {
     const account: EmailAccount = {
-      id: `email-${Date.now()}`,
+      id: state.emailAccount?.id ?? `email-${Date.now()}`,
       email: smtpUser || imapUser,
       name: smtpUser || imapUser,
       smtpHost,
@@ -43,17 +45,36 @@ export default function SettingsView() {
       connectedAt: null,
     }
 
+    if (!password) {
+      setStatus('error')
+      setStatusMessage('Enter your mailbox password to test the connection.')
+      return
+    }
+
     setStatus('testing')
     setStatusMessage('Testing connection to mail servers...')
 
-    try {
-      await actions.connectEmail(account)
+    const ok = await actions.connectEmail(account, password)
+    if (ok) {
       setStatus('connected')
-      setStatusMessage('Mailbox connected successfully.')
-    } catch {
+      setStatusMessage('Mailbox connected. Password was used for this session only.')
+    } else {
       setStatus('error')
-      setStatusMessage('Connection test failed. Check your settings and try again.')
+      setStatusMessage('Connection test failed. Check host, port, secure mode, and password.')
     }
+  }
+
+  const handleFetch = async () => {
+    if (!password && !state.emailConnected) {
+      setStatus('error')
+      setStatusMessage('Enter your mailbox password to fetch messages.')
+      return
+    }
+    setStatus('testing')
+    setStatusMessage('Fetching recent messages...')
+    await actions.fetchEmails(fetchLimit, password || undefined)
+    setStatus(state.emailConnected ? 'connected' : 'idle')
+    setStatusMessage('Fetch complete.')
   }
   return (
     <div className="settings-view">
@@ -70,7 +91,7 @@ export default function SettingsView() {
           <h1>Settings</h1>
           <p className="view-header__lead">
             Configure SMTP (sending) and IMAP (receiving) for your client mailboxes.
-            Passwords are stored securely in Cloudflare — never in this app.
+            Your password is used only for the current request — never stored.
           </p>
         </div>
       </div>
@@ -173,14 +194,28 @@ export default function SettingsView() {
                 placeholder="you@company.com"
               />
             </div>
+
+            <div className="field-group field-group--full">
+              <Label htmlFor="mailboxPassword">Mailbox password (session only)</Label>
+              <Input
+                id="mailboxPassword"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="App password or mailbox password"
+              />
+              <span className="field-hint">
+                Sent over HTTPS to the relay for this action only — never stored in the app.
+              </span>
+            </div>
           </div>
 
           <div className="security-note">
             <ShieldCheck size={16} />
             <span>
-              <strong>Security:</strong> Passwords are never stored in this application.
-              They are kept in Cloudflare Secrets and used only by the email-relay Worker
-              when sending or fetching mail.
+              <strong>Security:</strong> Mailbox passwords are not stored in this application.
+              They are used only for the current connect, send, or fetch request through the
+              Cloudflare relay.
             </span>
           </div>
 
@@ -254,9 +289,23 @@ export default function SettingsView() {
                 <Badge tone="connected">Connected</Badge>
               </div>
             </div>
-            <Button type="button" variant="ghost" onClick={actions.disconnectEmail}>
-              Disconnect
-            </Button>
+            <div className="settings-actions settings-actions--inline">
+              <div className="fetch-controls">
+                <label htmlFor="fetchLimit">Messages</label>
+                <Input
+                  id="fetchLimit"
+                  type="number"
+                  value={String(fetchLimit)}
+                  onChange={(e) => setFetchLimit(Math.max(1, Math.min(100, Number(e.target.value) || 20)))}
+                />
+              </div>
+              <Button type="button" variant="outline" onClick={handleFetch} disabled={status === 'testing'}>
+                <Download size={16} /> Fetch Inbox
+              </Button>
+              <Button type="button" variant="ghost" onClick={actions.disconnectEmail}>
+                Disconnect
+              </Button>
+            </div>
           </CardContent>
         </Card>
       )}
@@ -265,7 +314,7 @@ export default function SettingsView() {
         <Badge tone="info">
           v{import.meta.env.VITE_APP_VERSION ?? '1.0.11'}
         </Badge>
-        <span>Credentials stored in Cloudflare Secrets</span>
+        <span>Passwords used per-request, never stored</span>
       </div>
     </div>
   )

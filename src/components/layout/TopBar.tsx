@@ -72,7 +72,7 @@ export default function TopBar() {
         >
           {state.rightRailOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
         </button>
-        <Avatar name={USER.name} color={USER.color} size="sm" />
+        <Avatar name={state.user?.name ?? USER.name} color={USER.color} size="sm" />
       </div>
     </header>
   )

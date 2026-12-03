@@ -1,6 +1,12 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { insights as seedInsights, threads as seedThreads } from '../data/mockData'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  contacts as seedContacts,
+  insights as seedInsights,
+  themes as seedThemes,
+  threads as seedThreads,
+} from '../data/mockData'
 import type {
+  AuthUser,
   ChatMessage,
   EmailAccount,
   EmailConfig,
@@ -13,12 +19,25 @@ import type {
   View,
 } from '../types'
 import { getAiResponse } from '../utils/ai'
-import { invoke } from '@tauri-apps/api/core'
+import {
+  accountEmail,
+  clearSession,
+  displayNameForEmail,
+  hasAccount,
+  loadSession,
+  register,
+  saveSession,
+  startDemoSession,
+  verify,
+} from '../utils/auth'
+import { emailClient } from '../utils/email'
+import { getContact } from '../utils/people'
 
 type Stage = 'login' | 'onboarding' | 'workspace'
 
 interface AppState {
   stage: Stage
+  user: AuthUser | null
   onboardingStep: OnboardingStep
   workspaceName: string
   activeView: View
@@ -29,6 +48,7 @@ interface AppState {
   insights: Insight[]
   chat: ChatMessage[]
   rightRailOpen: boolean
+  rightRailTab: 'signals' | 'assistant'
   sidebarOpen: boolean
   handledVisible: boolean
   theme: ThemeMode
@@ -37,14 +57,17 @@ interface AppState {
   quickStartDismissed: boolean
   toasts: Toast[]
   assistantFocusRequest: number
-  // Email (SMTP / IMAP)
+  assistantStatus: 'idle' | 'thinking' | 'live' | 'local'
   emailAccount: EmailAccount | null
   emailConnected: boolean
   emailConfig: EmailConfig | null
 }
 
 interface AppActions {
-  signIn: () => void
+  hasAccount: () => boolean
+  accountEmail: () => string
+  signIn: (input: { email: string; password: string; remember: boolean }) => Promise<void>
+  createAccount: (input: { name: string; email: string; password: string; remember: boolean }) => Promise<void>
   startDemo: () => void
   setOnboardingStep: (step: OnboardingStep) => void
   completeOnboarding: (workspaceName: string, emailProvider?: string) => void
@@ -59,15 +82,16 @@ interface AppActions {
   archiveThread: (id: string) => void
   unarchiveThread: (id: string) => void
   focusAssistant: () => void
-  sendReply: (id: string, body: string) => void
-  connectEmail: (account: EmailAccount) => void
-  sendEmailViaSmtp: (to: string, subject: string, body: string) => Promise<boolean>
-  fetchEmails: (limit?: number) => void
+  sendReply: (id: string, body: string) => Promise<boolean>
+  connectEmail: (account: EmailAccount, password: string) => Promise<boolean>
+  sendEmailViaSmtp: (to: string, subject: string, body: string, password?: string) => Promise<boolean>
+  fetchEmails: (limit?: number, password?: string) => Promise<void>
   disconnectEmail: () => void
   actOnInsight: (id: string) => void
   dismissInsight: (id: string) => void
   sendChat: (text: string) => void
   toggleRightRail: () => void
+  setRightRailTab: (tab: 'signals' | 'assistant') => void
   toggleSidebar: () => void
   toggleHandledVisible: () => void
   toggleTheme: () => void
@@ -81,19 +105,35 @@ interface AppActions {
 interface AppContextValue {
   state: AppState
   actions: AppActions
+  seed: { contacts: typeof seedContacts; themes: typeof seedThemes }
 }
+
+const DEMO_KEY = 'lx-demo-state-v3'
+const WORKSPACE_KEY = 'lx-workspace'
+const ONBOARD_KEY = 'lx-onboarding-complete'
+const EMAIL_KEY = 'lx-email-account'
 
 const validStages: Stage[] = ['login', 'onboarding', 'workspace']
 const validViews: View[] = ['home', 'inbox', 'intelligence', 'relationships', 'themes', 'settings']
 
-const readStage = (): Stage => {
+const safeJson = <T,>(key: string): T | null => {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? (JSON.parse(raw) as T) : null
+  } catch {
+    return null
+  }
+}
+
+const readStage = (user: AuthUser | null): Stage => {
   try {
     const preview = new URLSearchParams(window.location.search).get('preview')
     if (preview === 'workspace' || preview === 'onboarding' || preview === 'login') return preview
+    if (!user) return 'login'
+    const onboarded = localStorage.getItem(ONBOARD_KEY) === '1'
     const stored = localStorage.getItem('lx-stage') as Stage | null
-    if (stored && validStages.includes(stored)) return stored
-    const session = sessionStorage.getItem('lx-stage') as Stage | null
-    return (session && validStages.includes(session)) ? session : 'login'
+    if (stored && validStages.includes(stored) && stored !== 'login') return stored
+    return onboarded ? 'workspace' : 'onboarding'
   } catch {
     return 'login'
   }
@@ -126,29 +166,36 @@ const readQuickStart = (): boolean => {
   }
 }
 
-const initialChat: ChatMessage[] = []
-
-const DEMO_STORAGE_KEY = 'lx-demo-state-v2'
-
-const readDemoState = () => {
-  return { threads: [], insights: [], chat: [] }
+const readDemoState = (): { threads: Thread[]; insights: Insight[]; chat: ChatMessage[] } => {
+  const stored = safeJson<{ threads: Thread[]; insights: Insight[]; chat: ChatMessage[] }>(DEMO_KEY)
+  if (stored && Array.isArray(stored.threads) && stored.threads.length > 0) return stored
+  return { threads: seedThreads, insights: seedInsights, chat: [] }
 }
 
 const AppContext = createContext<AppContextValue | null>(null)
 
 export const AppProvider = ({ children }: { children: ReactNode }) => {
-  const [stage, setStage] = useState<Stage>(readStage)
+  const session = loadSession()
+  const initialUser = session?.user ?? null
+
+  const [stage, setStage] = useState<Stage>(readStage(initialUser))
+  const [user, setUser] = useState<AuthUser | null>(initialUser)
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>('workspace')
-  const [workspaceName, setWorkspaceName] = useState('Acid Labs')
+  const [workspaceName, setWorkspaceName] = useState(
+    () => safeJson<{ name: string }>(WORKSPACE_KEY)?.name ?? 'Acid Labs',
+  )
   const [activeView, setActiveView] = useState<View>(readView)
-  const [selectedThreadId, setSelectedThreadId] = useState<string | null>('t1')
-  const [filter, setFilter] = useState<FolderFilter>('all')
-  const [searchQuery, setSearchQuery] = useState('')
   const [initialDemo] = useState(readDemoState)
   const [threads, setThreads] = useState<Thread[]>(initialDemo.threads)
   const [insights, setInsights] = useState<Insight[]>(initialDemo.insights)
   const [chat, setChat] = useState<ChatMessage[]>(initialDemo.chat)
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(
+    () => initialDemo.threads[0]?.id ?? null,
+  )
+  const [filter, setFilter] = useState<FolderFilter>('all')
+  const [searchQuery, setSearchQuery] = useState('')
   const [rightRailOpen, setRightRailOpen] = useState(true)
+  const [rightRailTab, setRightRailTab] = useState<'signals' | 'assistant'>('assistant')
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [handledVisible, setHandledVisible] = useState(false)
   const [theme, setTheme] = useState<ThemeMode>(readTheme)
@@ -157,9 +204,26 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const [quickStartDismissed, setQuickStartDismissed] = useState(readQuickStart)
   const [toasts, setToasts] = useState<Toast[]>([])
   const [assistantFocusRequest, setAssistantFocusRequest] = useState(0)
-  const [emailAccount, setEmailAccount] = useState<EmailAccount | null>(null)
-  const [emailConnected, setEmailConnected] = useState(false)
-  const [emailConfig, setEmailConfig] = useState<EmailConfig | null>(null)
+  const [assistantStatus, setAssistantStatus] = useState<'idle' | 'thinking' | 'live' | 'local'>('idle')
+  const [emailAccount, setEmailAccount] = useState<EmailAccount | null>(
+    () => safeJson<EmailAccount>(EMAIL_KEY),
+  )
+  const mailboxPasswordRef = useRef<string | null>(null)
+  const [emailConnected, setEmailConnected] = useState(() => Boolean(safeJson<EmailAccount>(EMAIL_KEY)))
+  const [emailConfig, setEmailConfig] = useState<EmailConfig | null>(() => {
+    const acct = safeJson<EmailAccount>(EMAIL_KEY)
+    if (!acct) return null
+    return {
+      smtpHost: acct.smtpHost,
+      smtpPort: acct.smtpPort,
+      smtpSecure: acct.smtpSecure,
+      smtpUser: acct.smtpUser || acct.email,
+      imapHost: acct.imapHost,
+      imapPort: acct.imapPort,
+      imapSecure: acct.imapSecure,
+      imapUser: acct.imapUser || acct.email,
+    }
+  })
 
   useEffect(() => {
     try {
@@ -180,11 +244,28 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     try {
-      localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify({ threads, insights, chat }))
+      localStorage.setItem(DEMO_KEY, JSON.stringify({ threads, insights, chat }))
     } catch {
       return
     }
   }, [threads, insights, chat])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ name: workspaceName }))
+    } catch {
+      return
+    }
+  }, [workspaceName])
+
+  useEffect(() => {
+    try {
+      if (emailAccount) localStorage.setItem(EMAIL_KEY, JSON.stringify(emailAccount))
+      else localStorage.removeItem(EMAIL_KEY)
+    } catch {
+      return
+    }
+  }, [emailAccount])
 
   const dismissToast = (id: string) => {
     setToasts((current) => current.filter((toast) => toast.id !== id))
@@ -227,21 +308,49 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     setCommandOpenState(false)
   }
 
-  const sendReply = (id: string, body: string) => {
+  const sendReply = async (id: string, body: string): Promise<boolean> => {
     const text = body.trim()
-    if (!text) return
+    if (!text) return false
+    const thread = threads.find((item) => item.id === id)
+    if (!thread) return false
+
+    const recipients = (
+      thread.participantEmails?.filter(Boolean) ??
+      thread.participants.map((participant) => getContact(participant)?.email).filter(Boolean)
+    ) as string[]
+
+    const password = mailboxPasswordRef.current
+    if (emailAccount && password) {
+      if (!recipients.length) {
+        pushToast('No recipient address found for this conversation', 'info')
+        return false
+      }
+      const subject = /^re:/i.test(thread.subject) ? thread.subject : `Re: ${thread.subject}`
+      const result = await emailClient.sendEmail(emailAccount, password, { to: recipients, subject, body: text })
+      if (!result.success) {
+        pushToast(result.error ?? 'Could not send reply', 'info')
+        return false
+      }
+      pushToast(`Reply sent to ${recipients.join(', ')}`, 'success')
+    } else if (emailAccount && !password) {
+      pushToast('Re-enter your mailbox password in Settings to send', 'info')
+      return false
+    } else {
+      pushToast('Demo reply added — connect a mailbox to send for real', 'info')
+    }
+
     const timestamp = new Date().toISOString()
     setThreads((current) =>
-      current.map((thread) =>
-        thread.id === id
+      current.map((item) =>
+        item.id === id
           ? {
-              ...thread,
+              ...item,
               unread: false,
               needsReply: false,
               updatedAt: timestamp,
               snippet: text,
               messages: [
-                ...thread.messages,
+                ...item.messages,
                 {
                   id: `m-${Date.now()}`,
                   threadId: id,
@@ -251,122 +360,191 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
                 },
               ],
             }
-          : thread,
+          : item,
       ),
     )
-    pushToast('Reply added to the conversation', 'success')
+    return true
   }
 
-  // ---- Email (SMTP / IMAP) actions ----
-  // Passwords are never handled here. They live in Cloudflare Secrets and are
-  // used by the email-relay Worker. This layer only stores connection metadata.
-
-  const connectEmail = async (account: EmailAccount) => {
-    try {
-      const result = await invoke<{ success: boolean; smtp: boolean; imap: boolean }>(
-        'test_email_connection',
-        { account },
-      )
-      if (result.success) {
-        setEmailAccount(account)
-        setEmailConnected(true)
-        setEmailConfig({
-          smtpHost: account.smtpHost,
-          smtpPort: account.smtpPort,
-          smtpSecure: account.smtpSecure,
-          smtpUser: account.email,
-          imapHost: account.imapHost,
-          imapPort: account.imapPort,
-          imapSecure: account.imapSecure,
-          imapUser: account.email,
-        })
-        pushToast('Mailbox connected', 'success')
-      } else {
-        pushToast('Could not reach mail server', 'info')
+  const connectEmail = async (account: EmailAccount, password: string): Promise<boolean> => {
+    const result = await emailClient.testConnection(account, password)
+    if (result.success) {
+      const normalized: EmailAccount = {
+        ...account,
+        email: account.email || account.smtpUser || account.imapUser,
+        connected: true,
+        connectedAt: new Date().toISOString(),
       }
-    } catch {
-      pushToast('Connection test failed', 'info')
+      mailboxPasswordRef.current = password
+      setEmailAccount(normalized)
+      setEmailConnected(true)
+      setEmailConfig({
+        smtpHost: normalized.smtpHost,
+        smtpPort: normalized.smtpPort,
+        smtpSecure: normalized.smtpSecure,
+        smtpUser: normalized.smtpUser || normalized.email,
+        imapHost: normalized.imapHost,
+        imapPort: normalized.imapPort,
+        imapSecure: normalized.imapSecure,
+        imapUser: normalized.imapUser || normalized.email,
+      })
+      pushToast('Mailbox connected', 'success')
+      return true
     }
+    pushToast(result.error ?? 'Could not reach mail server', 'info')
+    return false
   }
 
   const sendEmailViaSmtp = async (
     to: string,
     subject: string,
     body: string,
+    password?: string,
   ): Promise<boolean> => {
-    if (!emailAccount || !emailConnected) return false
-    try {
-      const result = await invoke<{ success: boolean; messageId?: string; error?: string }>(
-        'send_email',
-        {
-          email: emailAccount.email,
-          to,
-          subject,
-          body,
-          smtpHost: emailAccount.smtpHost,
-          smtpPort: emailAccount.smtpPort,
-          smtpSecure: emailAccount.smtpSecure,
-        },
-      )
-      if (result.success) {
-        pushToast('Email sent', 'success')
-        return true
-      }
-      pushToast(result.error ?? 'Failed to send email', 'info')
-      return false
-    } catch {
-      pushToast('Failed to send email', 'info')
+    if (!emailAccount) {
+      pushToast('Connect a mailbox first', 'info')
       return false
     }
+    const effectivePassword = password ?? mailboxPasswordRef.current ?? undefined
+    if (!effectivePassword) {
+      pushToast('Enter your mailbox password to send', 'info')
+      return false
+    }
+    const result = await emailClient.sendEmail(emailAccount, effectivePassword, { to, subject, body })
+    if (result.success) {
+      pushToast('Email sent', 'success')
+      return true
+    }
+    pushToast(result.error ?? 'Failed to send email', 'info')
+    return false
   }
 
-  const fetchEmails = async (limit = 50) => {
-    if (!emailAccount || !emailConnected) return
+  const fetchEmails = async (limit = 20, password?: string) => {
+    if (!emailAccount) {
+      pushToast('Connect a mailbox first', 'info')
+      return
+    }
+    const effectivePassword = password ?? mailboxPasswordRef.current ?? undefined
+    if (!effectivePassword) {
+      pushToast('Enter your mailbox password to fetch messages', 'info')
+      return
+    }
     try {
-      const jsonText = await invoke<string>('fetch_emails', {
-        email: emailAccount.email,
-        imap_host: emailAccount.imapHost,
-        imap_port: emailAccount.imapPort,
-        imap_secure: emailAccount.imapSecure,
-        limit,
-      })
-      const data = JSON.parse(jsonText)
-      if (data.success && data.messages) {
-        pushToast(`Fetched ${data.messages.length} messages`, 'success')
-        return data.messages
+      const messages = await emailClient.fetchMessages(emailAccount, effectivePassword, limit)
+      if (!messages.length) {
+        pushToast('No messages found in this inbox', 'info')
+        return
       }
-    } catch {
-      pushToast('Failed to fetch messages', 'info')
+
+      const newThreads: Thread[] = messages.map((message) => {
+        const fromRaw = message.from || 'Unknown sender'
+        const fromEmail = /<([^>]+)>/.exec(fromRaw)?.[1] ?? fromRaw
+        const senderId = `ext-${fromEmail.replace(/[^a-z0-9]/gi, '-').toLowerCase()}`
+        const bodyLines = message.body ? [message.body] : [message.subject || '(No content)']
+        return {
+          id: `mail-${message.id}-${Math.random().toString(36).slice(2, 6)}`,
+          subject: message.subject || '(No subject)',
+          participants: [senderId],
+          participantEmails: [fromEmail],
+          unread: true,
+          starred: false,
+          needsReply: true,
+          updatedAt: new Date(message.date || Date.now()).toISOString(),
+          snippet: bodyLines[0].slice(0, 140),
+          tags: ['mailbox'],
+          messages: [
+            {
+              id: `msg-${message.id}`,
+              threadId: `mail-${message.id}`,
+              from: senderId,
+              timestamp: new Date(message.date || Date.now()).toISOString(),
+              body: bodyLines,
+            },
+          ],
+        }
+      })
+
+      setThreads((current) => {
+        const existingSubjects = new Set(current.map((t) => `${t.subject}|${t.updatedAt}`))
+        const unique = newThreads.filter((t) => !existingSubjects.has(`${t.subject}|${t.updatedAt}`))
+        return [...unique, ...current]
+      })
+      pushToast(`Fetched ${messages.length} messages`, 'success')
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : 'Failed to fetch messages', 'info')
     }
   }
 
   const disconnectEmail = () => {
+    mailboxPasswordRef.current = null
     setEmailAccount(null)
     setEmailConnected(false)
     setEmailConfig(null)
     pushToast('Mailbox disconnected', 'info')
   }
 
-
   const sendChat = async (text: string) => {
     const query = text.trim()
     if (!query) return
+    setRightRailOpen(true)
+    setRightRailTab('assistant')
     setChat((current) => [...current, { id: `u-${Date.now()}`, role: 'user', text: query }])
+    setAssistantStatus('thinking')
 
     try {
-      const threadContext = threads
-        .map((t) => `• ${t.subject} — ${t.participants.join(', ')} (${t.snippet})`)
-        .join('\n')
+      const nameOf = (id: string) =>
+        id === 'me'
+          ? 'You'
+          : seedContacts.find((contact) => contact.id === id)?.name ?? id
+      const threadContext = [
+        `User: ${user?.name ?? 'the account owner'}${user?.email ? ` <${user.email}>` : ''} (workspace: ${workspaceName})`,
+        threads
+          .slice(0, 20)
+          .map(
+            (t) =>
+              `• [${t.id}] ${t.subject} — ${t.participants.map(nameOf).join(', ')}${
+                t.needsReply ? ' (awaiting reply)' : ''
+              }: ${t.snippet}`,
+          )
+          .join('\n'),
+        insights
+          .filter((insight) => insight.status === 'open')
+          .slice(0, 10)
+          .map(
+            (insight) =>
+              `• Insight (${insight.kind}, ${Math.round(insight.confidence * 100)}%): ${insight.title} — ${insight.detail} [thread ${insight.threadId}]`,
+          )
+          .join('\n'),
+        seedContacts
+          .slice()
+          .sort((a, b) => b.strength - a.strength)
+          .slice(0, 8)
+          .map(
+            (contact) =>
+              `• Contact: ${contact.name} — ${contact.role} at ${contact.company}; relationship strength ${contact.strength}%; last contact ${contact.lastContact}; tags: ${contact.tags.join(', ') || 'none'}`,
+          )
+          .join('\n'),
+      ]
+        .filter(Boolean)
+        .join('\n\n')
 
       const response = await getAiResponse(
-        [{ id: `u-${Date.now()}`, role: 'user' as const, text: query }],
+        [...chat, { id: `u-${Date.now()}`, role: 'user' as const, text: query }],
         threadContext,
       )
 
       setChat((current) => [
         ...current,
-        { id: `a-${Date.now()}`, role: 'assistant', text: response, threadRefs: [] },
+        {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          text: response.text,
+          threadRefs: response.threadRefs ?? [],
+          status: response.status === 'live' ? 'live' : 'local',
+          model: response.model,
+        },
       ])
+      setAssistantStatus(response.status === 'live' ? 'live' : 'local')
     } catch {
       setChat((current) => [
         ...current,
@@ -375,8 +553,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
           role: 'assistant',
           text: 'Sorry, I could not process your request. Please try again later.',
           threadRefs: [],
+          status: 'local',
         },
       ])
+      setAssistantStatus('local')
     }
   }
 
@@ -453,9 +633,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     )
     pushToast('Conversation archived', 'info', 'Undo', () => {
       setThreads((current) =>
-        current.map((thread) =>
-          thread.id === id ? { ...thread, archived: false } : thread,
-        ),
+        current.map((thread) => (thread.id === id ? { ...thread, archived: false } : thread)),
       )
       setInsights((current) =>
         current.map((insight) => {
@@ -470,21 +648,18 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     const target = threads.find((thread) => thread.id === id)
     if (!target || !target.archived) return
     setThreads((current) =>
-      current.map((thread) =>
-        thread.id === id ? { ...thread, archived: false } : thread,
-      ),
+      current.map((thread) => (thread.id === id ? { ...thread, archived: false } : thread)),
     )
     pushToast('Conversation restored to inbox', 'success', 'Undo', () => {
       setThreads((current) =>
-        current.map((thread) =>
-          thread.id === id ? { ...thread, archived: true } : thread,
-        ),
+        current.map((thread) => (thread.id === id ? { ...thread, archived: true } : thread)),
       )
     })
   }
 
   const focusAssistant = () => {
     setRightRailOpen(true)
+    setRightRailTab('assistant')
     setCommandOpenState(false)
     setHelpOpenState(false)
     setAssistantFocusRequest((request) => request + 1)
@@ -493,8 +668,8 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const resetDemo = () => {
     setThreads(seedThreads)
     setInsights(seedInsights)
-    setChat(initialChat)
-    setSelectedThreadId('t1')
+    setChat([])
+    setSelectedThreadId(seedThreads[0]?.id ?? null)
     setFilter('all')
     setSearchQuery('')
     setActiveView('home')
@@ -504,26 +679,52 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const actions: AppActions = {
-    signIn: () => {
+    hasAccount,
+    accountEmail,
+    signIn: async ({ email, password, remember }) => {
+      const authenticated = await verify(email, password)
+      saveSession(authenticated, remember)
+      setUser(authenticated)
+      setStage(localStorage.getItem(ONBOARD_KEY) === '1' ? 'workspace' : 'onboarding')
+      setOnboardingStep('workspace')
+      pushToast(`Welcome back, ${authenticated.name.split(' ')[0]}`, 'success')
+    },
+    createAccount: async ({ name, email, password, remember }) => {
+      const created = await register({ name, email, password })
+      saveSession(created, remember)
+      setUser(created)
+      setWorkspaceName((current) => (current === 'Acid Labs' ? `${displayNameForEmail(email)} Workspace` : current))
       setStage('onboarding')
       setOnboardingStep('workspace')
+      pushToast('Account created', 'success')
     },
     startDemo: () => {
+      const demo = startDemoSession()
+      setUser(demo)
       setWorkspaceName('Acid Labs')
       setStage('workspace')
       setActiveView('home')
+      pushToast('Demo workspace ready', 'success')
     },
     setOnboardingStep,
     completeOnboarding: (name: string, emailProvider?: string) => {
       setWorkspaceName(name.trim() || 'Acid Labs')
+      try {
+        localStorage.setItem(ONBOARD_KEY, '1')
+      } catch {
+        /* ignore */
+      }
       setStage('workspace')
       setActiveView(emailProvider === 'imap' ? 'settings' : 'home')
     },
     signOut: () => {
+      clearSession()
+      setUser(null)
       setStage('login')
       setOnboardingStep('workspace')
       setCommandOpenState(false)
       setHelpOpenState(false)
+      pushToast('Signed out', 'info')
     },
     setView: setActiveView,
     openThread,
@@ -549,6 +750,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     dismissInsight,
     sendChat,
     toggleRightRail: () => setRightRailOpen((open) => !open),
+    setRightRailTab,
     toggleSidebar: () => setSidebarOpen((open) => !open),
     toggleHandledVisible: () => setHandledVisible((visible) => !visible),
     toggleTheme: () => setTheme((current) => (current === 'dark' ? 'light' : 'dark')),
@@ -568,6 +770,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
   const state: AppState = {
     stage,
+    user,
     onboardingStep,
     workspaceName,
     activeView,
@@ -578,6 +781,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     insights,
     chat,
     rightRailOpen,
+    rightRailTab,
     sidebarOpen,
     handledVisible,
     theme,
@@ -586,12 +790,17 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     quickStartDismissed,
     toasts,
     assistantFocusRequest,
+    assistantStatus,
     emailAccount,
     emailConnected,
     emailConfig,
   }
 
-  return <AppContext.Provider value={{ state, actions }}>{children}</AppContext.Provider>
+  return (
+    <AppContext.Provider value={{ state, actions, seed: { contacts: seedContacts, themes: seedThemes } }}>
+      {children}
+    </AppContext.Provider>
+  )
 }
 
 export const useApp = () => {
@@ -599,5 +808,3 @@ export const useApp = () => {
   if (!context) throw new Error('useApp must be used inside AppProvider')
   return context
 }
-
-

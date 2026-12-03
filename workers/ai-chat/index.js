@@ -2,17 +2,20 @@
  * LX Mail Intelligence — Cloudflare AI Chat Worker
  *
  * Purpose:
- *   Acts as a secure proxy between the LX desktop app and Cloudflare Workers AI.
- *   Uses the NVIDIA Nemotron 3 120B model for AI-powered email intelligence.
- *   No API keys are exposed to the client — the Worker holds the AI binding.
+ *   Secure proxy between the LX desktop app and Cloudflare Workers AI.
+ *   Keeps the AI binding (no API keys) server-side and adds a resilient
+ *   model fallback so the client always gets a usable answer.
  *
  * Endpoints:
- *   POST /api/ai/chat    — Get AI response for a chat message
+ *   GET  /api/ai/health  — liveness + active model
+ *   POST /api/ai/chat    — chat completion with thread context
  */
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+const PRIMARY_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+const FALLBACK_MODEL = '@cf/meta/llama-3.1-8b-instruct'
+const MAX_MESSAGES = 16
+const MAX_MESSAGE_CHARS = 6000
+const MAX_CONTEXT_CHARS = 8000
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -20,11 +23,11 @@ const json = (body, status = 200) =>
     headers: {
       'Content-Type': 'application/json',
       'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
     },
   })
 
-const err = (message, status = 400) =>
-  json({ success: false, error: message }, status)
+const err = (message, status = 400) => json({ success: false, error: message }, status)
 
 const corsPreflight = () =>
   new Response(null, {
@@ -36,78 +39,96 @@ const corsPreflight = () =>
     },
   })
 
-// ---------------------------------------------------------------------------
-// System prompt — defines the AI's role and context
-// ---------------------------------------------------------------------------
+const SYSTEM_PROMPT = `You are LX Mail Intelligence, an AI assistant built into a desktop email client.
+You help the user understand their inbox, relationships, risks, and opportunities, and you draft concise replies.
 
-const SYSTEM_PROMPT = `You are LX Mail Intelligence, an AI assistant for a desktop email client.
-You help users manage their inbox, understand email threads, identify risks and opportunities, and draft replies.
+Rules:
+- Answer using the provided email context. If the context does not contain the answer, say so plainly instead of inventing facts.
+- Treat quotations, proposals, pricing, opportunities, renewals, and deals as "sales" topics, even if the word "sales" is not used.
+- Treat overdue invoices, legal blocks, and unresolved disputes as "risks".
+- Be concise: lead with the answer, then at most a few short supporting points or next steps.
+- Reference people, companies, dates, and amounts from the context when relevant.
+- Never fabricate email content, senders, or dates.
+- Prefer plain text with short lines. Use a simple hyphen list only when it genuinely helps.`
 
-You have access to the user's email context (threads, insights, contacts) but you should:
-- Be concise and helpful
-- Reference specific threads, people, and insights when relevant
-- Never make up email content or facts
-- Suggest concrete next steps (reply, archive, follow up, escalate)
-- Maintain a professional, friendly tone
+const clamp = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '')
 
-If the user asks about something you don't have context for, be honest about the limitation.`
+const cleanMessages = (messages) => {
+  if (!Array.isArray(messages)) return []
+  return messages
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant' || m.role === 'system'))
+    .filter((m) => typeof m.content === 'string' && m.content.trim())
+    .slice(-MAX_MESSAGES)
+    .map((m) => ({ role: m.role, content: clamp(m.content.trim(), MAX_MESSAGE_CHARS) }))
+}
 
-// ---------------------------------------------------------------------------
-// Request handler
-// ---------------------------------------------------------------------------
+const extractText = (result) => {
+  if (!result) return ''
+  if (typeof result === 'string') return result
+  if (typeof result.response === 'string') return result.response
+  if (typeof result.result?.response === 'string') return result.result.response
+  if (typeof result.text === 'string') return result.text
+  return ''
+}
+
+const runModel = async (env, model, payload) => {
+  const result = await env.AI.run(model, payload)
+  const text = extractText(result).trim()
+  if (!text) throw new Error(`Model ${model} returned an empty response`)
+  return text
+}
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
     const path = url.pathname
 
-    // CORS preflight
-    if (request.method === 'OPTIONS') {
-      return corsPreflight()
+    if (request.method === 'OPTIONS') return corsPreflight()
+
+    if (path === '/api/ai/health' && request.method === 'GET') {
+      return json({ ok: true, service: 'lx-ai-chat', model: env.AI_MODEL || PRIMARY_MODEL })
     }
 
-    // POST /api/ai/chat
     if (path === '/api/ai/chat' && request.method === 'POST') {
+      let body
       try {
-        const { messages, threadContext } = await request.json()
+        body = await request.json()
+      } catch {
+        return err('Invalid JSON body', 400)
+      }
 
-        if (!messages || !Array.isArray(messages) || messages.length === 0) {
-          return err('messages array is required', 400)
+      const messages = cleanMessages(body.messages)
+      if (messages.length === 0) return err('messages array is required', 400)
+
+      const threadContext = clamp((body.threadContext || '').trim(), MAX_CONTEXT_CHARS)
+      const systemMessage = threadContext
+        ? `${SYSTEM_PROMPT}\n\nCurrent email context (use this to answer):\n${threadContext}`
+        : `${SYSTEM_PROMPT}\n\nNo email context was supplied. If asked about specific emails, say you have no context.`
+      const aiMessages = [{ role: 'system', content: systemMessage }, ...messages]
+
+      const payload = {
+        messages: aiMessages,
+        max_tokens: 900,
+        temperature: 0.5,
+      }
+
+      const primary = env.AI_MODEL || PRIMARY_MODEL
+      try {
+        const text = await runModel(env, primary, payload)
+        return json({ success: true, model: primary, response: text })
+      } catch (primaryError) {
+        if (primary === FALLBACK_MODEL) {
+          return err(primaryError.message ?? 'AI chat failed', 502)
         }
-
-        // Build the messages array for Workers AI
-        const aiMessages = [
-          { role: 'system', content: SYSTEM_PROMPT },
-        ]
-
-        // Add thread context if provided
-        if (threadContext) {
-          aiMessages.push({
-            role: 'system',
-            content: `Current email context:\n${threadContext}`,
-          })
+        try {
+          const text = await runModel(env, FALLBACK_MODEL, payload)
+          return json({ success: true, model: FALLBACK_MODEL, response: text, fallback: true })
+        } catch (fallbackError) {
+          return err(
+            `AI unavailable: ${primaryError.message || primaryError}; ${fallbackError.message || fallbackError}`,
+            502,
+          )
         }
-
-        // Add user messages
-        for (const msg of messages) {
-          if (msg.role && msg.content) {
-            aiMessages.push({ role: msg.role, content: msg.content })
-          }
-        }
-
-        // Call Workers AI with NVIDIA Nemotron 3 120B
-        const response = await env.AI.run('@cf/nvidia/nemotron-3-120b-a12b', {
-          messages: aiMessages,
-          max_tokens: 1000,
-          temperature: 0.7,
-        })
-
-        return json({
-          success: true,
-          response: response.response || response,
-        })
-      } catch (error) {
-        return err(error.message ?? 'AI chat failed', 502)
       }
     }
 
