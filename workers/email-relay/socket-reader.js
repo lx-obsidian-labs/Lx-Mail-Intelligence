@@ -1,4 +1,5 @@
 const decoder = new TextDecoder()
+const IO_TIMEOUT_MS = 15000
 
 const withTimeout = (promise, ms, label) =>
   Promise.race([
