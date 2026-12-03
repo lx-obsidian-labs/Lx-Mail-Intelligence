@@ -288,16 +288,22 @@ const openImapSession = async ({ host, port, secure, user, password }) => {
 
   let tagCounter = 0
   const command = async (text) => {
-    const tag = `LX${++tagCounter}`
-    await conn.writer.write(encoder.encode(`${tag} ${text}\r\n`))
-    const lines = []
+    const tag = 'LX' + (++tagCounter)
+    await conn.writer.write(encoder.encode(tag + ' ' + text + '\r\n'))
+    let response = ''
     while (true) {
       const line = await conn.reader.line()
       if (line === '' && conn.reader.done) break
-      lines.push(line)
-      if (line.startsWith(`${tag} `) || line === tag) break
+      response += line + '\n'
+      const literal = line.match(/\{(\d+)\+?\}$/)
+      if (literal) {
+        const payload = await conn.reader.exact(Number(literal[1]))
+        response += '\u0002LX_LITERAL_START\u0002' + payload + '\u0002LX_LITERAL_END\u0002'
+        continue
+      }
+      if (line.startsWith(tag + ' ') || line === tag) break
     }
-    return lines.join('\n')
+    return response
   }
 
   if (!secure) {
