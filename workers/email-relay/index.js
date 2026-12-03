@@ -49,11 +49,11 @@ const authenticateRequest = async (request, env) => {
 // Configure MAIL_SERVER_HOSTS as a comma-separated exact-host allowlist.
 const validateMailHost = (host, env, protocol) => {
   if (typeof host !== 'string' || !host.trim()) throw new Error('Mail server host is required')
-  const normalized = host.trim().toLowerCase().replace(/\\.$/, '')
-  if (normalized.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/.test(normalized)) {
+  const normalized = host.trim().toLowerCase().replace(/\.$/, '')
+  if (normalized.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/.test(normalized)) {
     throw new Error('Invalid mail server hostname')
   }
-  const allowed = String(env.MAIL_SERVER_HOSTS || '').split(',').map((item) => item.trim().toLowerCase().replace(/\\.$/, '')).filter(Boolean)
+  const allowed = String(env.MAIL_SERVER_HOSTS || '').split(',').map((item) => item.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean)
   if (!allowed.includes(normalized)) throw new Error('Mail server host is not in the configured MAIL_SERVER_HOSTS allowlist')
   return normalized
 }
