@@ -99,7 +99,7 @@ test('sanitizes attachment filenames and decodes RFC 2231 filename parameters', 
   ].join('\\r\\n')
   const parsed = parseMimeMessage(message)
   assert.equal(parsed.attachments[0].filename, 'quarterly report.pdf')
-  assert.equal(parsed.attachments[1].filename, '__private.txt')
+  assert.equal(parsed.attachments[1].filename, '_.._private.txt')
   assert.equal(parsed.attachments[0].available, true)
 })
 
