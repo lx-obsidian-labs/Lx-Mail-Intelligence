@@ -168,7 +168,8 @@ const encodeHeader = (value) => {
 }
 
 const extractHeader = (raw, name) => {
-  const pattern = new RegExp(`^${name}:\s*([^\n]*(?:\n[ \\t][^\n]*)*)`, 'im')
+  const escapedName = name.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\const pattern = new RegExp(`^${name}:\s*([^\n]*(?:\n[ \\t][^\n]*)*)`, 'im')')
+  const pattern = new RegExp(`^${escapedName}:\\s*([^\\n]*(?:\\n[ \\t][^\\n]*)*)`, 'im')
   const match = raw.match(pattern)
   if (!match) return ''
   return match[1].replace(/\r/g, '').replace(/\n[ \t]+/g, ' ').trim()
@@ -492,7 +493,7 @@ export default {
         return err('email, to, and smtpHost are required')
       }
       const recipients = Array.isArray(to) ? to : [to]
-      if (recipients.length > 50 || recipients.some((address) => typeof address !== 'string' || !/^[^\s<>@,;]+@[^\s<>@,;]+\\.[^\s<>@,;]+$/.test(address))) {
+      if (recipients.length > 50 || recipients.some((address) => typeof address !== 'string' || !/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(address))) {
         return err('Recipients must be valid email addresses (maximum 50)')
       }
       if (typeof subject !== 'string' || /[\r\n]/.test(subject)) return err('Invalid subject header')
@@ -521,7 +522,7 @@ export default {
     }
 
     if (path === '/api/email/fetch' && request.method === 'POST') {
-      const source = request.method === 'POST' ? body : Object.fromEntries(url.searchParams)
+      const source = body
       const email = source.email
       const imapHost = source.imapHost ?? source.imap_host
       const imapPort = source.imapPort ?? source.imap_port
