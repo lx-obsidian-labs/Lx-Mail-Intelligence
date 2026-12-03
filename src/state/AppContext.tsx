@@ -750,7 +750,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setActiveView(emailProvider === 'imap' ? 'settings' : 'home')
     },
     signOut: () => {
-      void clearSession()
+      void clearSession().catch(() => undefined)
       setUser(null)
       setStage('login')
       setOnboardingStep('workspace')
