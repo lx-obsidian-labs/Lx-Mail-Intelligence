@@ -124,6 +124,7 @@ export interface EmailAccount {
 }
 
 export interface EmailConfig {
+  email?: string
   smtpHost: string
   smtpPort: number
   smtpSecure: boolean
