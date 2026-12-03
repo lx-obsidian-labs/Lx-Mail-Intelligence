@@ -379,6 +379,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setEmailAccount(normalized)
       setEmailConnected(true)
       setEmailConfig({
+        email: normalized.email,
         smtpHost: normalized.smtpHost,
         smtpPort: normalized.smtpPort,
         smtpSecure: normalized.smtpSecure,
@@ -435,19 +436,22 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     try {
       const messages = await emailClient.fetchMessages(emailAccount, effectivePassword, limit)
       if (!messages.length) {
-        pushToast('No messages found in this inbox', 'info')
+        setThreads([])
+        setSelectedThreadId(null)
+        setFilter('all')
+        pushToast('Mailbox is empty — no messages were returned by the server', 'info')
         return
       }
 
       const newThreads: Thread[] = messages.map((message) => {
-        const fromRaw = message.from || 'Unknown sender'
-        const fromEmail = /<([^>]+)>/.exec(fromRaw)?.[1] ?? fromRaw
-        const senderId = `ext-${fromEmail.replace(/[^a-z0-9]/gi, '-').toLowerCase()}`
+        const fromRaw = message.from?.trim() || 'Unknown sender'
+        const fromEmail = /<([^>]+)>/.exec(fromRaw)?.[1]?.trim() ?? fromRaw
+        const senderId = fromRaw
         const bodyLines = message.body ? [message.body] : [message.subject || '(No content)']
         return {
           id: `mail-${message.id}-${Math.random().toString(36).slice(2, 6)}`,
           subject: message.subject || '(No subject)',
-          participants: [fromEmail],
+          participants: [fromRaw],
           participantEmails: [fromEmail],
           unread: true,
           starred: false,

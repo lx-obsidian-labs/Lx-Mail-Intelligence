@@ -45,6 +45,10 @@ const request = async (path: string, payload: Record<string, unknown>) => {
 
 const accountPayload = (account: EmailAccount) => ({
   email: account.email || account.smtpUser || account.imapUser,
+  smtpUser: account.smtpUser || account.email,
+  imapUser: account.imapUser || account.email,
+  smtpSecurity: account.smtpSecurity ?? (account.smtpSecure ? 'ssl' : 'starttls'),
+  imapSecurity: account.imapSecurity ?? (account.imapSecure ? 'ssl' : 'starttls'),
   smtpHost: account.smtpHost,
   smtpPort: account.smtpPort,
   smtpSecure: account.smtpSecure,
@@ -100,6 +104,7 @@ export const emailClient = {
       const data = await request('/api/email/send', {
         ...accountPayload(account),
         smtpPassword: password,
+        smtpUser: account.smtpUser || account.email,
         to: message.to,
         subject: message.subject,
         body: message.body,
@@ -127,6 +132,7 @@ export const emailClient = {
     const data = await request('/api/email/fetch', {
       ...accountPayload(account),
       imapPassword: password,
+      imapUser: account.imapUser || account.email,
       limit,
     })
     return (data.messages ?? []) as FetchedEmail[]

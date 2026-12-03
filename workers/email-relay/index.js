@@ -168,8 +168,9 @@ const encodeHeader = (value) => {
 }
 
 const extractHeader = (raw, name) => {
-  const pattern = new RegExp(`^${name}:\\s*([^\\n]*(?:\\n[ \\t][^\\n]*)*)`, 'im')
-  const match = raw.match(pattern)
+  const headerName = String(name).replace(/[^A-Za-z0-9-]/g, '')
+  const pattern = new RegExp('^' + headerName + ':\\s*([^\\n]*(?:\\n[ \\t][^\\n]*)*)', 'im')
+  const match = String(raw).match(pattern)
   if (!match) return ''
   return match[1].replace(/\r/g, '').replace(/\n[ \t]+/g, ' ').trim()
 }
@@ -196,6 +197,9 @@ const openSmtpSession = async ({ host, port, secure, user, password }) => {
     throw new Error(`SMTP EHLO failed: ${ehlo}`)
   }
 
+  if (!secure && !/STARTTLS/i.test(ehlo)) {
+    throw new Error('SMTP server does not advertise STARTTLS; refusing to send credentials over plaintext')
+  }
   if (!secure && /STARTTLS/i.test(ehlo)) {
     const start = await command('STARTTLS')
     if (replyCode(start) !== 220) throw new Error(`SMTP STARTTLS failed: ${start}`)
@@ -255,14 +259,14 @@ const buildMessage = ({ from, recipients, subject, body, html }) => {
   return `${headers.join('\r\n')}\r\n\r\n${content}`
 }
 
-const sendViaSmtp = async ({ host, port, secure, user, password, to, subject, body, html }) => {
+const sendViaSmtp = async ({ host, port, secure, user, fromEmail, password, to, subject, body, html }) => {
   const recipients = Array.isArray(to) ? to : [to]
   const session = await openSmtpSession({ host, port, secure, user, password })
 
   try {
     const { command } = session
 
-    let reply = await command(`MAIL FROM:<${user}>`)
+    let reply = await command(`MAIL FROM:<${fromEmail || user}>`)
     if (replyCode(reply) < 200 || replyCode(reply) >= 300) {
       throw new Error(`SMTP MAIL FROM failed: ${reply}`)
     }
@@ -277,7 +281,7 @@ const sendViaSmtp = async ({ host, port, secure, user, password, to, subject, bo
     reply = await command('DATA')
     if (replyCode(reply) !== 354) throw new Error(`SMTP DATA failed: ${reply}`)
 
-    const message = buildMessage({ from: user, recipients, subject, body, html })
+    const message = buildMessage({ from: fromEmail || user, recipients, subject, body, html })
     reply = await session.command(`${dotStuff(message)}\r\n.`)
     if (replyCode(reply) !== 250) throw new Error(`SMTP message send failed: ${reply}`)
 
@@ -311,6 +315,9 @@ const openImapSession = async ({ host, port, secure, user, password }) => {
 
   if (!secure) {
     const capability = await command('CAPABILITY')
+    if (!/STARTTLS/i.test(capability)) {
+      throw new Error('IMAP server does not advertise STARTTLS; refusing to send credentials over plaintext')
+    }
     if (/STARTTLS/i.test(capability)) {
       const start = await command('STARTTLS')
       if (!/\sOK\b/i.test(start)) throw new Error(`IMAP STARTTLS failed: ${start}`)
@@ -425,7 +432,7 @@ export default {
     }
 
     if (path === '/api/email/test' && request.method === 'POST') {
-      const { email, smtpHost, smtpPort, smtpSecure, imapHost, imapPort, imapSecure } = body || {}
+      const { email, smtpUser, imapUser, smtpHost, smtpPort, smtpSecure, imapHost, imapPort, imapSecure } = body || {}
       const smtpPassword = body?.smtpPassword || env.SMTP_PASSWORD
       const imapPassword = body?.imapPassword || env.IMAP_PASSWORD
 
@@ -442,7 +449,7 @@ export default {
             host: smtpHost,
             port: Number(smtpPort) || 587,
             secure: smtpSecure === true,
-            user: email,
+            user: smtpUser || email,
             password: smtpPassword,
           })
           await session.quit()
@@ -458,7 +465,7 @@ export default {
             host: imapHost,
             port: Number(imapPort) || 993,
             secure: imapSecure === true,
-            user: email,
+            user: imapUser || email,
             password: imapPassword,
           })
           await session.logout()
@@ -479,12 +486,18 @@ export default {
     }
 
     if (path === '/api/email/send' && request.method === 'POST') {
-      const { email, to, subject, body: messageBody, html, smtpHost, smtpPort, smtpSecure } = body || {}
+      const { email, smtpUser, to, subject, body: messageBody, html, smtpHost, smtpPort, smtpSecure } = body || {}
       const smtpPassword = body?.smtpPassword || env.SMTP_PASSWORD
 
       if (!email || !to || !smtpHost) {
         return err('email, to, and smtpHost are required')
       }
+      const recipients = Array.isArray(to) ? to : [to]
+      if (recipients.length > 50 || recipients.some((address) => typeof address !== 'string' || !/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(address))) {
+        return err('Recipients must be valid email addresses (maximum 50)')
+      }
+      if (typeof subject !== 'string' || /[\r\n]/.test(subject)) return err('Invalid subject header')
+      if (String(messageBody ?? '').length > 1000000 || String(html ?? '').length > 1000000) return err('Message exceeds the 1 MB limit')
       if (!smtpPassword) {
         return err('Mailbox password is required (or configure SMTP_PASSWORD secret)')
       }
@@ -494,7 +507,8 @@ export default {
           host: smtpHost,
           port: Number(smtpPort) || 587,
           secure: smtpSecure === true,
-          user: email,
+          user: smtpUser || email,
+          fromEmail: email,
           password: smtpPassword,
           to,
           subject: subject ?? '(No subject)',
@@ -507,14 +521,15 @@ export default {
       }
     }
 
-    if (path === '/api/email/fetch') {
-      const source = request.method === 'POST' ? body : Object.fromEntries(url.searchParams)
+    if (path === '/api/email/fetch' && request.method === 'POST') {
+      const source = body
       const email = source.email
       const imapHost = source.imapHost ?? source.imap_host
       const imapPort = source.imapPort ?? source.imap_port
       const imapSecure = source.imapSecure ?? source.imap_secure
       const limit = Number(source.limit) || 20
       const imapPassword = source.imapPassword || env.IMAP_PASSWORD
+      const imapUser = source.imapUser || email
 
       if (!email || !imapHost) {
         return err('email and imapHost are required')
@@ -528,7 +543,7 @@ export default {
           host: imapHost,
           port: Number(imapPort) || 993,
           secure: imapSecure === true || imapSecure === 'true',
-          user: email,
+          user: imapUser,
           password: imapPassword,
           limit,
         })

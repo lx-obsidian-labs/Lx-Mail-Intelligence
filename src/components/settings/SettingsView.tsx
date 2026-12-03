@@ -26,6 +26,7 @@ const securityLabel: Record<MailSecurity, string> = {
 
 export default function SettingsView() {
   const { state, actions } = useApp()
+  const [mailboxEmail, setMailboxEmail] = useState(state.emailConfig?.email ?? state.emailAccount?.email ?? '')
   const [smtpHost, setSmtpHost] = useState(state.emailConfig?.smtpHost ?? '')
   const [smtpPort, setSmtpPort] = useState(state.emailConfig?.smtpPort ?? 587)
   const [smtpSecurity, setSmtpSecurity] = useState<MailSecurity>(() =>
@@ -75,8 +76,8 @@ export default function SettingsView() {
   const handleConnect = async () => {
     const account: EmailAccount = {
       id: state.emailAccount?.id ?? `email-${Date.now()}`,
-      email: smtpUser || imapUser,
-      name: smtpUser || imapUser,
+      email: mailboxEmail.trim(),
+      name: mailboxEmail.trim(),
       smtpHost,
       smtpPort,
       smtpSecure: smtpSecurity === 'ssl',
@@ -89,6 +90,12 @@ export default function SettingsView() {
       imapUser,
       connected: false,
       connectedAt: null,
+    }
+
+    if (!mailboxEmail.trim()) {
+      setStatus('error')
+      setStatusMessage('Enter the mailbox email address used as the From address.')
+      return
     }
 
     if (!password) {
@@ -150,6 +157,11 @@ export default function SettingsView() {
         </CardHeader>
         <CardContent>
           <div className="settings-grid">
+            <div className="field-group field-group--full">
+              <Label htmlFor="mailboxEmail">Mailbox email address (From)</Label>
+              <Input id="mailboxEmail" type="email" value={mailboxEmail} onChange={(e) => setMailboxEmail(e.target.value)} placeholder="you@company.com" />
+              <span className="field-hint">This is the address recipients see. SMTP and IMAP login usernames may be different.</span>
+            </div>
             <div className="field-group">
               <Label htmlFor="smtpHost">SMTP Host</Label>
               <Input
@@ -186,7 +198,7 @@ export default function SettingsView() {
                 <option value="starttls">STARTTLS — upgrade, port 587</option>
                 <option value="none">None — plain, not secure</option>
               </Select>
-              <span className="field-hint">Auto tries SSL/TLS first, then STARTTLS.</span>
+              <span className="field-hint">Credentials are never sent unless TLS is established. Use SSL/TLS on 465 or STARTTLS on 587.</span>
             </div>
 
             <div className="field-group">

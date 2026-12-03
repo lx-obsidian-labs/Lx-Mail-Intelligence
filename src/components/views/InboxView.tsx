@@ -5,6 +5,7 @@ import type { FolderFilter, Message } from '../../types'
 import { clockLabel, dayLabel, timeAgo } from '../../utils/format'
 import { getContact, senderColor, senderName, USER } from '../../utils/people'
 import { Avatar, EmptyState } from '../common/Primitives'
+import ComposeDialog from './ComposeDialog'
 
 const filters: { id: FolderFilter; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -17,6 +18,7 @@ export default function InboxView() {
   const { state, actions } = useApp()
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
+  const [composeOpen, setComposeOpen] = useState(false)
 
   const query = state.searchQuery.trim().toLowerCase()
   const visible = state.threads
@@ -44,6 +46,7 @@ export default function InboxView() {
         <div className="thread-list__header">
           <div className="thread-list__title">
             <h1>Inbox</h1>
+            <button className="button button--primary button--small" onClick={() => setComposeOpen(true)}><Send size={14} /> Compose</button>
             <div className="thread-list__meta">
               <span>{visible.length} conversations</span>
               {state.threads.some((thread) => thread.unread) && (
@@ -67,16 +70,17 @@ export default function InboxView() {
           {visible.length === 0 && <EmptyState title="No conversations found" detail="Try a different search or filter." />}
           {visible.map((thread) => {
             const contact = getContact(thread.participants[0] ?? '')
+            const displaySender = senderName(thread.participants[0] ?? '')
             return (
               <button
                 key={thread.id}
                 className={`thread-row${selected?.id === thread.id ? ' is-selected' : ''}${thread.unread ? ' is-unread' : ''}`}
                 onClick={() => actions.selectThread(thread.id)}
               >
-                <Avatar name={contact?.name ?? 'Unknown'} color={contact?.color ?? '#64748b'} size="md" />
+                <Avatar name={displaySender} color={contact?.color ?? '#64748b'} size="md" />
                 <div className="thread-row__body">
                   <div className="thread-row__top">
-                    <strong>{contact?.name ?? 'Unknown'}</strong>
+                    <strong>{displaySender}</strong>
                     <span>{timeAgo(thread.updatedAt)}</span>
                   </div>
                   <div className="thread-row__subject">
@@ -197,6 +201,7 @@ export default function InboxView() {
           </>
         )}
       </div>
+      {composeOpen && <ComposeDialog onClose={() => setComposeOpen(false)} />}
     </div>
   )
 }
