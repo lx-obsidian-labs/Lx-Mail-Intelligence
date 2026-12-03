@@ -24,6 +24,26 @@ const decoder = new TextDecoder()
 const MODEL_VERSION = '1.2.0'
 const IO_TIMEOUT_MS = 15000
 
+// Fail closed: only explicitly approved mail-server hostnames may be used.
+// Configure MAIL_SERVER_HOSTS as a comma-separated exact-host allowlist.
+const validateMailHost = (host, env, protocol) => {
+  if (typeof host !== 'string' || !host.trim()) throw new Error('Mail server host is required')
+  const normalized = host.trim().toLowerCase().replace(/\\.$/, '')
+  if (normalized.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/.test(normalized)) {
+    throw new Error('Invalid mail server hostname')
+  }
+  const allowed = String(env.MAIL_SERVER_HOSTS || '').split(',').map((item) => item.trim().toLowerCase().replace(/\\.$/, '')).filter(Boolean)
+  if (!allowed.includes(normalized)) throw new Error('Mail server host is not in the configured MAIL_SERVER_HOSTS allowlist')
+  return normalized
+}
+
+const validateMailPort = (port, protocol) => {
+  const value = Number(port) || (protocol === 'smtp' ? 587 : 993)
+  const permitted = protocol === 'smtp' ? [465, 587] : [143, 993]
+  if (!permitted.includes(value)) throw new Error('Mail server port is not permitted')
+  return value
+}
+
 const withTimeout = (promise, ms, label) =>
   Promise.race([
     promise,
@@ -358,7 +378,7 @@ export default {
       if (!host) return err('host is required')
       const started = Date.now()
       try {
-        const conn = await openSocket(host, Number(port) || 587, secure === true)
+        const conn = await openSocket(validateMailHost(host, env, 'smtp'), validateMailPort(port, 'smtp'), secure === true)
         const greeting = await conn.reader.line()
         try {
           conn.writer.releaseLock()
@@ -380,7 +400,7 @@ export default {
     }
 
     if (path === '/api/email/test' && request.method === 'POST') {
-      const { email, smtpUser, imapUser, smtpHost, smtpPort, smtpSecure, imapHost, imapPort, imapSecure } = body || {}
+      const { email, smtpUser, imapUser, smtpHost, smtpPort, smtpSecure, imapHost, imapPort, imapSecure } = body || {}\n      try { validateMailHost(smtpHost, env, 'smtp'); validateMailPort(smtpPort, 'smtp'); validateMailHost(imapHost, env, 'imap'); validateMailPort(imapPort, 'imap') } catch (error) { return err(error.message, 403) }
       const smtpPassword = body?.smtpPassword || env.SMTP_PASSWORD
       const imapPassword = body?.imapPassword || env.IMAP_PASSWORD
 
@@ -434,7 +454,7 @@ export default {
     }
 
     if (path === '/api/email/send' && request.method === 'POST') {
-      const { email, smtpUser, to, subject, body: messageBody, html, smtpHost, smtpPort, smtpSecure } = body || {}
+      const { email, smtpUser, to, subject, body: messageBody, html, smtpHost, smtpPort, smtpSecure } = body || {}\n      try { validateMailHost(smtpHost, env, 'smtp'); validateMailPort(smtpPort, 'smtp') } catch (error) { return err(error.message, 403) }
       const smtpPassword = body?.smtpPassword || env.SMTP_PASSWORD
 
       if (!email || !to || !smtpHost) {
