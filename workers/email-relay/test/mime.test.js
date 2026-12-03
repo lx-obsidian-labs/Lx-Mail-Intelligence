@@ -77,3 +77,50 @@ test('handles malformed or absent headers without throwing', () => {
   assert.equal(parsed.body, '')
   assert.deepEqual(parsed.attachments, [])
 })
+
+test('sanitizes attachment filenames and decodes RFC 2231 filename parameters', () => {
+  const message = [
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="safe-boundary"',
+    '',
+    '--safe-boundary',
+    'Content-Type: application/pdf',
+    "Content-Disposition: attachment; filename*=UTF-8''quarterly%20report.pdf",
+    'Content-Transfer-Encoding: base64',
+    '',
+    'JVBERi0=',
+    '--safe-boundary',
+    'Content-Type: application/octet-stream',
+    'Content-Disposition: attachment; filename="../../private.txt"',
+    '',
+    'safe',
+    '--safe-boundary--',
+    '',
+  ].join('\\r\\n')
+  const parsed = parseMimeMessage(message)
+  assert.equal(parsed.attachments[0].filename, 'quarterly report.pdf')
+  assert.equal(parsed.attachments[1].filename, '__private.txt')
+  assert.equal(parsed.attachments[0].available, true)
+})
+
+test('records oversized attachments as unavailable instead of exposing their content', () => {
+  const payload = 'A'.repeat(10 * 1024 * 1024 + 1)
+  const message = [
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="large-boundary"',
+    '',
+    '--large-boundary',
+    'Content-Type: application/octet-stream',
+    'Content-Disposition: attachment; filename="large.bin"',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    payload,
+    '--large-boundary--',
+    '',
+  ].join('\\r\\n')
+  const parsed = parseMimeMessage(message)
+  assert.equal(parsed.attachments[0].available, false)
+  assert.equal(parsed.attachments[0].content, undefined)
+  assert.match(parsed.attachments[0].reason, /10 MB/)
+  assert.equal(parsed.attachmentWarnings.length, 1)
+})
