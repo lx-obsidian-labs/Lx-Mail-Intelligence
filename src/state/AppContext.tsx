@@ -26,6 +26,7 @@ import {
   hasAccount,
   loadSession,
   register,
+  restoreSession,
   saveSession,
   startDemoSession,
   verify,
@@ -224,6 +225,28 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       imapUser: acct.imapUser || acct.email,
     }
   })
+
+  useEffect(() => {
+    let active = true
+    void restoreSession().then((restored) => {
+      if (!active) return
+      if (restored) {
+        setUser(restored)
+        setStage(restored.demo ? 'workspace' : readStage(restored))
+      } else if (user && !user.demo) {
+        setUser(null)
+        setStage('login')
+      }
+    }).catch(() => {
+      if (active && user && !user.demo) {
+        setUser(null)
+        setStage('login')
+      }
+    })
+    return () => { active = false }
+    // Session restoration runs once when the app starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     try {
@@ -727,7 +750,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setActiveView(emailProvider === 'imap' ? 'settings' : 'home')
     },
     signOut: () => {
-      clearSession()
+      void clearSession()
       setUser(null)
       setStage('login')
       setOnboardingStep('workspace')
