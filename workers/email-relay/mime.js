@@ -57,7 +57,7 @@ function parseHeaders(raw) {
 }
 
 function sanitizeFilename(value) {
-  const cleaned = String(value || '').split(/[\\\\/]/).pop().replace(/[\\u0000-\\u001f\\u007f]/g, '').replace(/^\\.+/, '').trim().slice(0, 180)
+  const cleaned = String(value || '').split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\.+/, '').trim().slice(0, 180)
   return cleaned || 'attachment'
 }
 
