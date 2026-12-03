@@ -317,7 +317,8 @@ const fetchViaImap = async ({ host, port, secure, user, password, limit }) => {
         subject: parsed.headers.subject, date: parsed.headers.date || new Date().toISOString(),
         messageId: parsed.headers.messageId, inReplyTo: parsed.headers.inReplyTo, references: parsed.headers.references,
         flags, body: parsed.body, html: parsed.html,
-        attachments: parsed.attachments.map(({ filename, contentType, size, contentId, inline }) => ({ filename, contentType, size, contentId, inline })),
+        attachments: parsed.attachments.map(({ filename, contentType, size, contentId, inline, available, reason }) => ({ filename, contentType, size, contentId, inline, available, reason })),
+        attachmentWarnings: parsed.attachmentWarnings,
       })
     }
     return { success: true, uidValidity, messages }
