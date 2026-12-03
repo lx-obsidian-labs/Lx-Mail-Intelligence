@@ -17,7 +17,7 @@ const bytesFrom = (chunks) => new ReadableStream({
 })
 
 test('line reader preserves bytes after CRLF and handles fragmented lines', async () => {
-  const reader = new SocketReader(streamFrom(['* OK hello\\r', '\\nA1 OK done\\r\\n']))
+  const reader = new SocketReader(streamFrom(['* OK hello\r', '\nA1 OK done\r\n']))
   assert.equal(await reader.line(), '* OK hello')
   assert.equal(await reader.line(), 'A1 OK done')
   assert.equal(await reader.line(), '')
@@ -26,14 +26,14 @@ test('line reader preserves bytes after CRLF and handles fragmented lines', asyn
 
 test('exact consumes precisely the advertised literal byte count and retains trailing protocol bytes', async () => {
   const reader = new SocketReader(bytesFrom([[0x41, 0x00], [0x42, 0x43, 0x0d, 0x0a]]))
-  assert.equal(await reader.exact(3), 'A\\u0000B')
+  assert.equal(await reader.exact(3), 'A\u0000B')
   assert.equal(await reader.line(), 'C')
   reader.release()
 })
 
 test('exact reads literals split across multiple socket chunks', async () => {
   const reader = new SocketReader(bytesFrom([[0xE2], [0x82], [0xAC, 0x21]]))
-  assert.equal(await reader.exact(3), 'â\\u0082¬')
+  assert.equal(await reader.exact(3), 'â\u0082¬')
   assert.equal(await reader.exact(1), '!')
   reader.release()
 })
