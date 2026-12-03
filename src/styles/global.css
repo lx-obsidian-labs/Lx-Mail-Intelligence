@@ -3901,3 +3901,68 @@ body {
     width: 320px;
   }
 }
+
+
+/* Compose workflow */
+.compose-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--overlay);
+  backdrop-filter: blur(5px);
+}
+.compose-dialog {
+  width: min(720px, 100%);
+  max-height: min(88vh, 900px);
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: var(--shadow-md);
+}
+.compose-dialog__header,
+.compose-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+}
+.compose-dialog__header { border-bottom: 1px solid var(--border); }
+.compose-dialog__header h2 { font-size: 19px; margin-top: 3px; }
+.compose-dialog form { padding: 8px 22px 20px; }
+.compose-field {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.compose-field input,
+.compose-field textarea {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  resize: vertical;
+  background: transparent;
+  color: var(--text);
+}
+.compose-field input:focus,
+.compose-field textarea:focus { box-shadow: 0 2px 0 var(--accent); }
+.compose-field--body { align-items: start; }
+.compose-field--body textarea { min-height: 220px; line-height: 1.65; }
+.compose-dialog__footer { padding: 18px 0 0; color: var(--text-muted); font-size: 12px; }
+.compose-error { margin-top: 12px; color: var(--risk); font-size: 13px; }
+@media (max-width: 640px) {
+  .compose-overlay { padding: 0; align-items: end; }
+  .compose-dialog { width: 100%; max-height: 94vh; border-radius: 18px 18px 0 0; }
+  .compose-field { grid-template-columns: 58px minmax(0, 1fr); }
+  .compose-dialog__header, .compose-dialog form { padding-left: 16px; padding-right: 16px; }
+  .compose-dialog__footer { align-items: flex-start; flex-direction: column; }
+}
