@@ -255,14 +255,14 @@ const buildMessage = ({ from, recipients, subject, body, html }) => {
   return `${headers.join('\r\n')}\r\n\r\n${content}`
 }
 
-const sendViaSmtp = async ({ host, port, secure, user, password, to, subject, body, html }) => {
+const sendViaSmtp = async ({ host, port, secure, user, fromEmail, password, to, subject, body, html }) => {
   const recipients = Array.isArray(to) ? to : [to]
   const session = await openSmtpSession({ host, port, secure, user, password })
 
   try {
     const { command } = session
 
-    let reply = await command(`MAIL FROM:<${user}>`)
+    let reply = await command(`MAIL FROM:<${fromEmail || user}>`)
     if (replyCode(reply) < 200 || replyCode(reply) >= 300) {
       throw new Error(`SMTP MAIL FROM failed: ${reply}`)
     }
@@ -425,7 +425,7 @@ export default {
     }
 
     if (path === '/api/email/test' && request.method === 'POST') {
-      const { email, smtpHost, smtpPort, smtpSecure, imapHost, imapPort, imapSecure } = body || {}
+      const { email, smtpUser, imapUser, smtpHost, smtpPort, smtpSecure, imapHost, imapPort, imapSecure } = body || {}
       const smtpPassword = body?.smtpPassword || env.SMTP_PASSWORD
       const imapPassword = body?.imapPassword || env.IMAP_PASSWORD
 
@@ -442,7 +442,7 @@ export default {
             host: smtpHost,
             port: Number(smtpPort) || 587,
             secure: smtpSecure === true,
-            user: email,
+            user: smtpUser || email,
             password: smtpPassword,
           })
           await session.quit()
@@ -458,7 +458,7 @@ export default {
             host: imapHost,
             port: Number(imapPort) || 993,
             secure: imapSecure === true,
-            user: email,
+            user: imapUser || email,
             password: imapPassword,
           })
           await session.logout()
@@ -479,7 +479,7 @@ export default {
     }
 
     if (path === '/api/email/send' && request.method === 'POST') {
-      const { email, to, subject, body: messageBody, html, smtpHost, smtpPort, smtpSecure } = body || {}
+      const { email, smtpUser, to, subject, body: messageBody, html, smtpHost, smtpPort, smtpSecure } = body || {}
       const smtpPassword = body?.smtpPassword || env.SMTP_PASSWORD
 
       if (!email || !to || !smtpHost) {
@@ -494,7 +494,8 @@ export default {
           host: smtpHost,
           port: Number(smtpPort) || 587,
           secure: smtpSecure === true,
-          user: email,
+          user: smtpUser || email,
+          fromEmail: email,
           password: smtpPassword,
           to,
           subject: subject ?? '(No subject)',
@@ -515,6 +516,7 @@ export default {
       const imapSecure = source.imapSecure ?? source.imap_secure
       const limit = Number(source.limit) || 20
       const imapPassword = source.imapPassword || env.IMAP_PASSWORD
+      const imapUser = source.imapUser || email
 
       if (!email || !imapHost) {
         return err('email and imapHost are required')
@@ -528,7 +530,7 @@ export default {
           host: imapHost,
           port: Number(imapPort) || 993,
           secure: imapSecure === true || imapSecure === 'true',
-          user: email,
+          user: imapUser,
           password: imapPassword,
           limit,
         })
