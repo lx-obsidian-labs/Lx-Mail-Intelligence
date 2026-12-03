@@ -59,57 +59,44 @@ const corsPreflight = () =>
 // ---------------------------------------------------------------------------
 
 class SocketReader {
-  constructor(stream) {
-    this.reader = stream.getReader()
-    this.buffer = ''
-    this.done = false
-  }
-
+  constructor(stream) { this.reader = stream.getReader(); this.buffer = new Uint8Array(0); this.done = false }
   async fill() {
     if (this.done) return false
-    const { done, value } = await withTimeout(this.reader.read(), IO_TIMEOUT_MS, 'socket read')
-    if (done) {
-      this.done = true
-      return false
-    }
-    this.buffer += decoder.decode(value, { stream: true })
+    const result = await withTimeout(this.reader.read(), IO_TIMEOUT_MS, 'socket read')
+    if (result.done) { this.done = true; return false }
+    const next = new Uint8Array(this.buffer.length + result.value.length)
+    next.set(this.buffer); next.set(result.value, this.buffer.length); this.buffer = next
     return true
   }
-
   async line() {
     while (true) {
-      const idx = this.buffer.indexOf('\n')
-      if (idx !== -1) {
-        const line = this.buffer.slice(0, idx).replace(/\r$/, '')
-        this.buffer = this.buffer.slice(idx + 1)
-        return line
+      const index = this.buffer.indexOf(10)
+      if (index >= 0) {
+        let bytes = this.buffer.slice(0, index); this.buffer = this.buffer.slice(index + 1)
+        if (bytes.length && bytes[bytes.length - 1] === 13) bytes = bytes.slice(0, -1)
+        return decoder.decode(bytes)
       }
       if (!(await this.fill())) {
-        const line = this.buffer
-        this.buffer = ''
-        return line
+        if (!this.buffer.length) return ''
+        const tail = decoder.decode(this.buffer); this.buffer = new Uint8Array(0); return tail
       }
     }
   }
-
+  async exact(length) {
+    if (!Number.isSafeInteger(length) || length < 0 || length > 25 * 1024 * 1024) throw new Error('IMAP literal exceeds the 25 MB limit')
+    while (this.buffer.length < length) if (!(await this.fill())) throw new Error('Unexpected end of stream inside IMAP literal')
+    const bytes = this.buffer.slice(0, length); this.buffer = this.buffer.slice(length)
+    let binary = ''
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)))
+    return binary
+  }
   async smtpReply() {
     const lines = []
-    while (true) {
-      const line = await this.line()
-      if (line === '' && this.done) break
-      lines.push(line)
-      if (line.length < 4 || line[3] !== '-') break
-    }
+    while (true) { const line = await this.line(); if (line === '' && this.done) break; lines.push(line); if (line.length < 4 || line[3] !== '-') break }
     return lines.join('\n')
   }
-
-  release() {
-    try {
-      this.reader.releaseLock()
-    } catch {}
-  }
+  release() { try { this.reader.releaseLock() } catch {} }
 }
-
 const openSocket = async (host, port, secure) => {
   const options = secure
     ? { secureTransport: 'on' }
