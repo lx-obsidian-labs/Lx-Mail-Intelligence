@@ -1,4 +1,6 @@
 const utf8 = new TextDecoder('utf-8', { fatal: false })
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+const MAX_ATTACHMENTS = 20
 
 function bytesFromBinary(value) {
   const bytes = new Uint8Array(value.length)
@@ -52,6 +54,25 @@ function parseHeaders(raw) {
     headers[name] = headers[name] ? `${headers[name]}, ${value}` : value
   }
   return headers
+}
+
+function sanitizeFilename(value) {
+  const cleaned = String(value || '').replace(/[\\u0000-\\u001f\\u007f]/g, '').replace(/[\\\\/]/g, '_').replace(/^\\.+/, '').trim().slice(0, 180)
+  return cleaned || 'attachment'
+}
+
+function decodeExtendedParameter(value) {
+  const match = String(value || '').match(/^([^']*)'[^']*'(.*)$/)
+  if (!match) return decodeEncodedWords(value)
+  try { return decodeURIComponent(match[2]) } catch { return decodeEncodedWords(match[2]) }
+}
+
+function resolveFilename(disposition, type) {
+  const params = { ...type.parameters, ...disposition.parameters }
+  if (params['filename*']) return sanitizeFilename(decodeExtendedParameter(params['filename*']))
+  if (params.filename) return sanitizeFilename(decodeEncodedWords(params.filename))
+  if (params.name) return sanitizeFilename(decodeEncodedWords(params.name))
+  return ''
 }
 
 function parseParameters(value) {
@@ -110,7 +131,7 @@ function parsePart(raw, output) {
   const type = parseParameters(headers['content-type'] || 'text/plain; charset=utf-8')
   const disposition = parseParameters(headers['content-disposition'] || '')
   const transfer = headers['content-transfer-encoding'] || ''
-  const filename = disposition.parameters.filename || type.parameters.name || ''
+  const filename = resolveFilename(disposition, type)
   if (type.value.startsWith('multipart/')) {
     const children = splitMultipart(bodyText, type.parameters.boundary)
     for (const child of children) parsePart(child, output)
@@ -128,18 +149,19 @@ function parsePart(raw, output) {
     bytes,
   }
 
-  if (filename || disposition.value === 'attachment') {
+  if (filename || disposition.value === 'attachment' || disposition.value === 'inline') {
+    if (output.attachments.length >= MAX_ATTACHMENTS) {
+      output.attachmentWarnings.push('Attachment count limit reached; additional attachments were omitted.')
+      return
+    }
+    const metadata = { filename: part.filename || ('attachment-' + (output.attachments.length + 1)), contentType: part.contentType, size: bytes.length, contentId: part.contentId || undefined, inline: disposition.value === 'inline' || Boolean(part.contentId) }
+    if (bytes.length > MAX_ATTACHMENT_BYTES) {
+      output.attachmentWarnings.push('An attachment exceeded the 10 MB processing limit and was omitted.')
+      output.attachments.push({ ...metadata, available: false, reason: 'Attachment exceeds the 10 MB processing limit' })
+      return
+    }
     const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
-    let content = ''
-    for (let i = 0; i < binary.length; i += 0x8000) content += binary.slice(i, i + 0x8000)
-    output.attachments.push({
-      filename: part.filename || `attachment-${output.attachments.length + 1}`,
-      contentType: part.contentType,
-      size: bytes.length,
-      content: btoa(content),
-      contentId: part.contentId || undefined,
-      inline: disposition.value === 'inline' || Boolean(part.contentId),
-    })
+    output.attachments.push({ ...metadata, content: btoa(binary), available: true })
     return
   }
 
@@ -150,7 +172,7 @@ function parsePart(raw, output) {
 export function parseMimeMessage(rawMessage) {
   const { headerText } = splitHeaderBody(rawMessage)
   const headers = parseHeaders(headerText)
-  const output = { text: [], html: [], attachments: [] }
+  const output = { text: [], html: [], attachments: [], attachmentWarnings: [] }
   parsePart(rawMessage, output)
   return {
     headers: {
@@ -167,5 +189,6 @@ export function parseMimeMessage(rawMessage) {
     body: output.text.join('\n\n').trim(),
     html: output.html.join('\n').trim(),
     attachments: output.attachments,
+    attachmentWarnings: output.attachmentWarnings,
   }
 }
