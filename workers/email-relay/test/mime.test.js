@@ -96,7 +96,7 @@ test('sanitizes attachment filenames and decodes RFC 2231 filename parameters', 
     'safe',
     '--safe-boundary--',
     '',
-  ].join('\\r\\n')
+  ].join('\r\n')
   const parsed = parseMimeMessage(message)
   assert.equal(parsed.attachments[0].filename, 'quarterly report.pdf')
   assert.equal(parsed.attachments[1].filename, 'private.txt')
@@ -117,7 +117,7 @@ test('records oversized attachments as unavailable instead of exposing their con
     payload,
     '--large-boundary--',
     '',
-  ].join('\\r\\n')
+  ].join('\r\n')
   const parsed = parseMimeMessage(message)
   assert.equal(parsed.attachments[0].available, false)
   assert.equal(parsed.attachments[0].content, undefined)
