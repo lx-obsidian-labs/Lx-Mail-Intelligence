@@ -57,4 +57,4 @@ The following source changes have been made but are **not yet verified by CI or 
 - Ensure the UI clearly presents attachment warnings and parse failures, and safely handles HTML (HTML is not rendered by this change).
 - Do not deploy the Worker publicly; authentication, tenant isolation, restrictive CORS, rate limits and outbound-host controls remain release blockers.
 
-CI now passes the MIME fixtures, IMAP socket-reader protocol tests, TypeScript typecheck and frontend production build on the feature branch. No live mailbox test, Worker deployment, desktop package verification or production security review is claimed.
+The MIME fixtures, IMAP socket-reader protocol tests, TypeScript typecheck and frontend production build passed in GitHub Actions before the latest attachment-hardening commits. The latest attachment changes still require a fresh CI run. No live mailbox test, Worker deployment, desktop package verification or production security review is claimed.
