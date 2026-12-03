@@ -70,16 +70,17 @@ export default function InboxView() {
           {visible.length === 0 && <EmptyState title="No conversations found" detail="Try a different search or filter." />}
           {visible.map((thread) => {
             const contact = getContact(thread.participants[0] ?? '')
+            const displaySender = senderName(thread.participants[0] ?? '')
             return (
               <button
                 key={thread.id}
                 className={`thread-row${selected?.id === thread.id ? ' is-selected' : ''}${thread.unread ? ' is-unread' : ''}`}
                 onClick={() => actions.selectThread(thread.id)}
               >
-                <Avatar name={contact?.name ?? 'Unknown'} color={contact?.color ?? '#64748b'} size="md" />
+                <Avatar name={displaySender} color={contact?.color ?? '#64748b'} size="md" />
                 <div className="thread-row__body">
                   <div className="thread-row__top">
-                    <strong>{contact?.name ?? 'Unknown'}</strong>
+                    <strong>{displaySender}</strong>
                     <span>{timeAgo(thread.updatedAt)}</span>
                   </div>
                   <div className="thread-row__subject">
