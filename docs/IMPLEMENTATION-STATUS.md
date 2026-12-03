@@ -40,7 +40,7 @@ A GitHub Actions validation workflow has been added, but its first run has not y
 The following source changes have been made but are **not yet verified by CI or a live mailbox**:
 
 - Added a MIME parser module for unfolded headers, encoded words, multipart bodies, quoted-printable/base64 transfer decoding, declared charsets, text/plain and text/html extraction, and attachment metadata.
-- Added fixture tests for plain text, multipart alternative, base64 attachment metadata and malformed messages.
+- Added fixture tests for plain text, multipart alternative, base64 attachment metadata, malformed messages, RFC 2231 filename decoding, filename sanitisation and oversized attachment handling.
 - Added an `npm test` script and included it in the GitHub Actions validation workflow.
 - Changed the Worker socket reader to retain byte buffers and consume IMAP literals by their advertised byte length, with a 25 MB literal ceiling.
 - Changed mailbox retrieval to use UID SEARCH / UID FETCH and request full message bodies, exposing UIDVALIDITY, UID, Message-ID, In-Reply-To, References and flags.
@@ -49,12 +49,12 @@ The following source changes have been made but are **not yet verified by CI or 
 ### Remaining work in this milestone
 
 - Run and fix the new MIME fixture suite and frontend typecheck/build in CI.
-- Add tests for IMAP literal framing and protocol edge cases; validate with a controlled IMAP mailbox.
-- Implement actual attachment retrieval/download (current response includes attachment metadata only).
+- Added standalone socket-reader tests for fragmented lines, exact literal byte consumption, binary data, trailing protocol bytes, invalid/oversized lengths and truncated streams. CI passed MIME tests, protocol tests, TypeScript typecheck and frontend build. A controlled live IMAP mailbox test remains outstanding.
+- Implement authenticated attachment download/preview. The current API deliberately returns metadata and availability only; it does not expose attachment bytes. A download route must wait for application authentication, mailbox ownership/tenant isolation and outbound-host controls.
 - Add robust date parsing and full MIME edge-case coverage, including RFC 2231 filenames and nested message/rfc822.
 - Group messages into conversations using Message-ID, In-Reply-To and References.
 - Persist UIDVALIDITY/UID checkpoints and make sync incremental across restarts.
-- Ensure the UI clearly presents parse failures and safely handles HTML (HTML is not rendered by this change).
+- Ensure the UI clearly presents attachment warnings and parse failures, and safely handles HTML (HTML is not rendered by this change).
 - Do not deploy the Worker publicly; authentication, tenant isolation, restrictive CORS, rate limits and outbound-host controls remain release blockers.
 
-No test/build/live-mailbox success is claimed until CI and controlled integration tests complete.
+CI now passes the MIME fixtures, IMAP socket-reader protocol tests, TypeScript typecheck and frontend production build on the feature branch. No live mailbox test, Worker deployment, desktop package verification or production security review is claimed.
