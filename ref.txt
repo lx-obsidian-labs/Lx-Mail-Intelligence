@@ -1,0 +1,93 @@
+Manually, the system reads conversations and builds the relationship history automatically in the background. That's the special. The inbox stays fast, but intelligence keeps learning in the background and then quietly surfaces opportunities, like 6 quotations waiting for responses, without anyone having to manage a separate CRM screen.  
+  
+Then the UI could have simple sections: Home, Inbox, and Intelligence, where the AI shows, "Here's what's happening with your sales," without forcing CRM data entry. That's how it feels special without slowing people down.  
+  
+Want me to draft a one-page product philosophy around that? Let's do that now. Okay, just a sec. Speak it out loud. You can. Here's a crisp, sure: LX Mail Intelligence product philosophy.  
+  
+We're building a business communication operating system, not just an AI reply tool and not a traditional score idea related to understanding from emails, so employees don't have to maintain a thread. Instead, the AI should quietly learn from conversation and surface opportunities, risks, and nexts, not slowing the employee.  
+  
+Treat this as a business communication operating system, multi-tenant, from its secure email connections and customer. Next, we write this down as a product requirements document, then you code with their blueprint, 50 scat features. Ready for that line document? Speak it out. Just speak the document out. Don't type it.  
+  
+Sure, document outline V0.1:  
+  
+Program: LX Mail Intelligence by Acid Labs  
+  
+Category: AI-powered communication org system  
+  
+Delivered as tenant SaaS  
+  
+Objective: business communication, not a manual  
+  
+Modules:
+
+1.  TP and items, secure handling by multi-inbox view
+2.  AI assistant for summaries, priorities, and follow-ups
+3.  Ship intelligence that builds customer conversations automatically
+4.  Background agent assist without clogging the inbox
+5.  A clean, modern, works fast
+
+Success is more AI, it's manual work, fewer missed comments, and visibility across the business while keeping email connects secure and reliable.  
+  
+Next, for coding, we turn this philosophy into a product requirements document so every code ties back. Right, let's map that out. The UI is where email intelligence. It's not just email with a chatbot. Design the experience around principle.  
+  
+Inbox workspace intelligence layer makes it powerful: a clean, premium, professional inbox.
+
+1.  Clear left sidebar: teams, actions
+2.  A top bar: quick actions and global insights
+3.  Main inbox list: simple, no clutter
+4.  Intelligence panel: questions in plain language, like happening sales, which is not hidden
+5.  A chat panel for "ask anything," but always connected to the underlying inbox only applies for
+
+The beneath layer:
+
+*   Left navigation: set inbox workspace right
+*   Collapsible internal dashboard: question opening and what needs inbox view in list rain internal showing related history, suggested nexts
+*   A workspace question and answer observation relationship view
+*   Custom emails, not many automations, transparent background, tasks, configurable permissions, hidden actions
+*   Team inbox comments, prior escalations, analytics, response alerts, opportunities predicted
+
+Settings and onboarding, mailbox connection, missions, no confusion.  
+  
+Mobile: class inbox, inboxes and relationships, not a desktop.  
+  
+Desired dashboard:
+
+*   Distracting gradients
+*   Free AI suggest
+*   Clear next step
+*   Fit for inbox
+*   Powerful, invisible
+
+That's how UI should look. Can sketch screens next, starting with the inbox.  
+  
+Right frameworks, UI. Right.  
+  
+For email intelligence, I'd keep, but solid:
+
+*   TypeScript for the front end
+*   XJS for web app
+*   PyFast API for the backend
+
+Okay, talk-first app: got, download the app. Just think it through for a minute. Are you still planning? What's happening? Why? We're just sorting out the desktop front choice.  
+  
+Short version 2: we replace your Python API backend so it feels like, but stays lightweight. Electron is possible too, but Tauri will feel cleaner, faster, and looks more hungry. Desktop as the workspace: your Python backend handles the email syncing, AI, and business logic.  
+  
+Sketch the main layout, navigation, intelligence, and go. Start with the login and onboarding.  
+  
+All right, mapping: let's design the first two scenes, login and onboarding, so it's premium, secure, and effortless. Not. Absolutely, here it is:
+
+1.  Login: script, password, optional multi-factor authentication, clean brick on the left, form on the right.
+2.  An onboarding flow: data organization, then connect a clear connection step.
+3.  Dropping used blank inbox: we show that feels like the start of intelligence, connecting texts, retrieving messages, organizing conversational relationships, context.
+
+Once inside, the main workspace has three areas:
+
+*   Inbox
+*   Intelligence
+*   Workspace, relationships, and themes
+
+Make sure every intelligence suggestion is connected to real conversations with an easy path to act or dismiss.  
+  
+What about starting with that onboarding flow first? Let's start with the UI of the whole UI, and then we'll add anything else to authentication. No, let's not complicate. Let's start building that. Understood.  
+  
+Focusing just on the UI to start, we'll build the entire desktop UI using data so you can see and test the experience before connecting real services. Start by creating the React desktop front inside the Email Intelligence project. Have the folder structure, share me, and I'll be building.

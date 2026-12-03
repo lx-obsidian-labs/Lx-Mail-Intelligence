@@ -1,0 +1,10 @@
+name = "lx-email-relay"
+main = "index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# Configuration is provided at deploy time via `wrangler secret put` for secrets
+# and `wrangler variable put` for non-secret vars. Do not commit passwords here.
+
+[observability]
+enabled = true
