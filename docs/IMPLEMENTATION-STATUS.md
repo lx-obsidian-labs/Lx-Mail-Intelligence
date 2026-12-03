@@ -33,3 +33,28 @@ Updated: 3 December 2026
 ## Verification
 
 A GitHub Actions validation workflow has been added, but its first run has not yet been observed. Source-level review only. No live mailbox credentials or deployed Worker environment were available. No successful typecheck, frontend build, desktop package, or live SMTP/IMAP test is claimed. Validate these in CI and with a controlled test mailbox before merging or deploying.
+
+
+## In progress — `feature/imap-mime-engine`
+
+The following source changes have been made but are **not yet verified by CI or a live mailbox**:
+
+- Added a MIME parser module for unfolded headers, encoded words, multipart bodies, quoted-printable/base64 transfer decoding, declared charsets, text/plain and text/html extraction, and attachment metadata.
+- Added fixture tests for plain text, multipart alternative, base64 attachment metadata and malformed messages.
+- Added an `npm test` script and included it in the GitHub Actions validation workflow.
+- Changed the Worker socket reader to retain byte buffers and consume IMAP literals by their advertised byte length, with a 25 MB literal ceiling.
+- Changed mailbox retrieval to use UID SEARCH / UID FETCH and request full message bodies, exposing UIDVALIDITY, UID, Message-ID, In-Reply-To, References and flags.
+- Updated frontend mapping to use deterministic per-message IDs, server-derived body content and attachment metadata. Empty message bodies are no longer replaced with the subject as fake content.
+
+### Remaining work in this milestone
+
+- Run and fix the new MIME fixture suite and frontend typecheck/build in CI.
+- Add tests for IMAP literal framing and protocol edge cases; validate with a controlled IMAP mailbox.
+- Implement actual attachment retrieval/download (current response includes attachment metadata only).
+- Add robust date parsing and full MIME edge-case coverage, including RFC 2231 filenames and nested message/rfc822.
+- Group messages into conversations using Message-ID, In-Reply-To and References.
+- Persist UIDVALIDITY/UID checkpoints and make sync incremental across restarts.
+- Ensure the UI clearly presents parse failures and safely handles HTML (HTML is not rendered by this change).
+- Do not deploy the Worker publicly; authentication, tenant isolation, restrictive CORS, rate limits and outbound-host controls remain release blockers.
+
+No test/build/live-mailbox success is claimed until CI and controlled integration tests complete.
