@@ -41,6 +41,20 @@ Verified jobs/steps:
 
 This confirms automated repository checks for that commit. It does **not** constitute a live mailbox integration test, desktop/Tauri package verification, deployment verification or production security review.
 
+## Security hardening started — mail-server egress allowlist
+
+The relay now fails closed unless each SMTP/IMAP hostname is explicitly listed in the Worker `MAIL_SERVER_HOSTS` variable. It validates hostname syntax, applies protocol-specific port allowlists (SMTP 465/587; IMAP 143/993), and enforces these checks on diagnostics, connection tests, sending and fetching.
+
+Before using the Worker, configure `MAIL_SERVER_HOSTS` with only the exact mail-server hostnames required by the deployment, comma-separated. Do not use wildcards or broad domain suffixes. This is a useful egress restriction, not a complete SSRF defence: production review must still account for DNS resolution/rebinding and Cloudflare network-level controls.
+
+Example (replace with the actual provider hostnames):
+```sh
+npx wrangler secret put SMTP_PASSWORD
+npx wrangler secret put IMAP_PASSWORD
+npx wrangler secret put MAIL_SERVER_HOSTS
+```
+Use a Worker variable rather than a secret for the hostname allowlist if preferred; it is configuration, not a credential. Never commit mailbox passwords.
+
 ## Remaining work — outside this milestone
 
 1. **Live mailbox validation:** test against controlled SMTP/IMAP accounts, including real-world MIME variations and provider-specific IMAP responses.
@@ -48,7 +62,7 @@ This confirms automated repository checks for that commit. It does **not** const
 3. **Incremental synchronisation:** persist UIDVALIDITY/UID checkpoints and fetch only changes across restarts.
 4. **Attachment access:** authenticated download/preview is not implemented. Do not expose attachment bytes until application authentication, mailbox ownership/tenant isolation and outbound-host controls exist.
 5. **HTML safety:** HTML is extracted but must not be rendered as trusted application markup. Add a robust sanitisation and isolated rendering strategy before enabling HTML display.
-6. **Worker/API security:** application authentication, tenant isolation, restrictive CORS, rate limiting, abuse monitoring and outbound-host/egress controls remain release blockers. The current permissive CORS response is not production-ready.
+6. **Worker/API security:** application authentication, tenant isolation, restrictive CORS, rate limiting and abuse monitoring remain release blockers. An exact mail-server hostname/port allowlist has now been added, but it is not a complete SSRF defence. The current permissive CORS response is not production-ready.
 7. **Credential storage:** credentials remain session-only/in-memory; implement an OS credential vault or deliberate secure re-authentication design before promising persistent mailbox access.
 8. **AI grounding and desktop hardening:** ensure generated insights cite source messages; review Tauri CSP and least-privilege capabilities.
 
