@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "desktop:build": "tauri build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "node --test workers/email-relay/test/*.test.js"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
