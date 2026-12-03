@@ -67,7 +67,7 @@ test('extracts base64 attachments without corrupting bytes', () => {
   const parsed = parseMimeMessage(message)
   assert.equal(parsed.body, 'See attached.')
   assert.equal(parsed.attachments[0].filename, 'sample.bin')
-  assert.equal(parsed.attachments[0].size, 4)
+  assert.equal(parsed.attachments[0].size, 5)
   assert.equal(parsed.attachments[0].content, 'AAECAwQ=')
 })
 
