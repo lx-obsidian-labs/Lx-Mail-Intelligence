@@ -196,6 +196,9 @@ const openSmtpSession = async ({ host, port, secure, user, password }) => {
     throw new Error(`SMTP EHLO failed: ${ehlo}`)
   }
 
+  if (!secure && !/STARTTLS/i.test(ehlo)) {
+    throw new Error('SMTP server does not advertise STARTTLS; refusing to send credentials over plaintext')
+  }
   if (!secure && /STARTTLS/i.test(ehlo)) {
     const start = await command('STARTTLS')
     if (replyCode(start) !== 220) throw new Error(`SMTP STARTTLS failed: ${start}`)
@@ -277,7 +280,7 @@ const sendViaSmtp = async ({ host, port, secure, user, fromEmail, password, to, 
     reply = await command('DATA')
     if (replyCode(reply) !== 354) throw new Error(`SMTP DATA failed: ${reply}`)
 
-    const message = buildMessage({ from: user, recipients, subject, body, html })
+    const message = buildMessage({ from: fromEmail || user, recipients, subject, body, html })
     reply = await session.command(`${dotStuff(message)}\r\n.`)
     if (replyCode(reply) !== 250) throw new Error(`SMTP message send failed: ${reply}`)
 
@@ -311,6 +314,9 @@ const openImapSession = async ({ host, port, secure, user, password }) => {
 
   if (!secure) {
     const capability = await command('CAPABILITY')
+    if (!/STARTTLS/i.test(capability)) {
+      throw new Error('IMAP server does not advertise STARTTLS; refusing to send credentials over plaintext')
+    }
     if (/STARTTLS/i.test(capability)) {
       const start = await command('STARTTLS')
       if (!/\sOK\b/i.test(start)) throw new Error(`IMAP STARTTLS failed: ${start}`)
@@ -485,6 +491,12 @@ export default {
       if (!email || !to || !smtpHost) {
         return err('email, to, and smtpHost are required')
       }
+      const recipients = Array.isArray(to) ? to : [to]
+      if (recipients.length > 50 || recipients.some((address) => typeof address !== 'string' || !/^[^\\s<>@,;]+@[^\\s<>@,;]+\\.[^\\s<>@,;]+$/.test(address))) {
+        return err('Recipients must be valid email addresses (maximum 50)')
+      }
+      if (typeof subject !== 'string' || /[\\r\\n]/.test(subject)) return err('Invalid subject header')
+      if (String(messageBody ?? '').length > 1000000 || String(html ?? '').length > 1000000) return err('Message exceeds the 1 MB limit')
       if (!smtpPassword) {
         return err('Mailbox password is required (or configure SMTP_PASSWORD secret)')
       }
@@ -508,7 +520,7 @@ export default {
       }
     }
 
-    if (path === '/api/email/fetch') {
+    if (path === '/api/email/fetch' && request.method === 'POST') {
       const source = request.method === 'POST' ? body : Object.fromEntries(url.searchParams)
       const email = source.email
       const imapHost = source.imapHost ?? source.imap_host
