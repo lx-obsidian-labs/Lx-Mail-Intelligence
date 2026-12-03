@@ -356,7 +356,6 @@ const fetchViaImap = async ({ host, port, secure, user, password, limit }) => {
         messageId: parsed.headers.messageId, inReplyTo: parsed.headers.inReplyTo, references: parsed.headers.references,
         flags, body: parsed.body, html: parsed.html,
         attachments: parsed.attachments.map(({ filename, contentType, size, contentId, inline }) => ({ filename, contentType, size, contentId, inline })),
-        attachmentData: parsed.attachments,
       })
     }
     return { success: true, uidValidity, messages }
