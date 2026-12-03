@@ -39,6 +39,9 @@ export interface Contact {
 export interface Attachment {
   name: string
   size: string
+  contentType?: string
+  contentId?: string
+  inline?: boolean
 }
 
 export interface Message {
