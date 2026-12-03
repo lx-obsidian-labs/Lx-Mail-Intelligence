@@ -55,6 +55,16 @@ npx wrangler secret put MAIL_SERVER_HOSTS
 ```
 Use a Worker variable rather than a secret for the hostname allowlist if preferred; it is configuration, not a credential. Never commit mailbox passwords.
 
+## Neon Managed Auth integration — code added, verification pending
+
+The frontend now uses the official Neon Auth client for registration, sign-in, session restoration and sign-out. The local account/password-hash implementation has been removed. The local profile is a UI cache only; Neon is the authentication authority.
+
+Email relay requests now attach a short-lived Neon Auth bearer token. The Worker verifies EdDSA JWT signatures against the configured Neon Auth JWKS and checks issuer/expiry before processing protected email endpoints. The health endpoint remains public. Missing Worker Auth configuration fails closed.
+
+The Neon Auth trusted-origin list now includes `http://127.0.0.1:1420` and `http://localhost:1420`. The Worker Wrangler config contains the public Auth URL and JWKS URL. The new `.env.example` and `docs/NEON-AUTH-SETUP.md` document local setup and test cases.
+
+**Not yet verified:** dependency installation/build, sign-up/sign-in against Neon, session restoration in Tauri, token rejection tests, and deployed Worker behaviour. Do not treat this integration as production-ready until those checks pass.
+
 ## Remaining work — outside this milestone
 
 1. **Live mailbox validation:** test against controlled SMTP/IMAP accounts, including real-world MIME variations and provider-specific IMAP responses.
@@ -62,7 +72,7 @@ Use a Worker variable rather than a secret for the hostname allowlist if preferr
 3. **Incremental synchronisation:** persist UIDVALIDITY/UID checkpoints and fetch only changes across restarts.
 4. **Attachment access:** authenticated download/preview is not implemented. Do not expose attachment bytes until application authentication, mailbox ownership/tenant isolation and outbound-host controls exist.
 5. **HTML safety:** HTML is extracted but must not be rendered as trusted application markup. Add a robust sanitisation and isolated rendering strategy before enabling HTML display.
-6. **Worker/API security:** application authentication, tenant isolation, restrictive CORS, rate limiting and abuse monitoring remain release blockers. An exact mail-server hostname/port allowlist has now been added, but it is not a complete SSRF defence. The current permissive CORS response is not production-ready.
+6. **Worker/API security:** JWT authentication is now implemented in code, but restrictive CORS, rate limiting, abuse monitoring and a complete SSRF review remain release blockers. An exact mail-server hostname/port allowlist has been added, but it is not a complete SSRF defence.
 7. **Credential storage:** credentials remain session-only/in-memory; implement an OS credential vault or deliberate secure re-authentication design before promising persistent mailbox access.
 8. **AI grounding and desktop hardening:** ensure generated insights cite source messages; review Tauri CSP and least-privilege capabilities.
 
