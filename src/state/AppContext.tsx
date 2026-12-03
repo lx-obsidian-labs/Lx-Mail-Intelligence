@@ -447,27 +447,33 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         const fromRaw = message.from?.trim() || 'Unknown sender'
         const fromEmail = /<([^>]+)>/.exec(fromRaw)?.[1]?.trim() ?? fromRaw
         const senderId = fromRaw
-        const bodyLines = message.body ? [message.body] : [message.subject || '(No content)']
+        const bodyLines = message.body ? [message.body] : []
+        const threadId = 'mail-' + (message.uidValidity ?? 'mailbox') + '-' + (message.uid ?? message.id)
         return {
-          id: `mail-${message.id}-${Math.random().toString(36).slice(2, 6)}`,
+          id: threadId,
           subject: message.subject || '(No subject)',
           participants: [fromRaw],
           participantEmails: [fromEmail],
-          unread: true,
-          starred: false,
-          needsReply: true,
+          unread: !(message.flags ?? []).includes('\\Seen'),
+          starred: (message.flags ?? []).includes('\\Flagged'),
+          needsReply: false,
           updatedAt: new Date(message.date || Date.now()).toISOString(),
-          snippet: bodyLines[0].slice(0, 140),
+          snippet: (bodyLines[0] || message.subject || 'No readable message text').slice(0, 140),
           tags: ['mailbox'],
-          messages: [
-            {
-              id: `msg-${message.id}`,
-              threadId: `mail-${message.id}`,
-              from: senderId,
-              timestamp: new Date(message.date || Date.now()).toISOString(),
-              body: bodyLines,
-            },
-          ],
+          messages: [{
+            id: 'msg-' + (message.uidValidity ?? 'mailbox') + '-' + (message.uid ?? message.id),
+            threadId,
+            from: senderId,
+            timestamp: new Date(message.date || Date.now()).toISOString(),
+            body: bodyLines,
+            attachments: (message.attachments ?? []).map((attachment) => ({
+              name: attachment.filename,
+              size: Math.max(1, Math.round(attachment.size / 1024)) + ' KB',
+              contentType: attachment.contentType,
+              contentId: attachment.contentId,
+              inline: attachment.inline,
+            })),
+          }],
         }
       })
 
