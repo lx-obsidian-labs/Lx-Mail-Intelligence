@@ -1,5 +1,4 @@
 import { createAuthClient } from '@neon/auth'
-import { BetterAuthReactAdapter } from '@neon/auth/react/adapters'
 import type { AuthUser } from '../types'
 
 const PROFILE_KEY = 'lx-auth-profile'
@@ -8,9 +7,7 @@ const env = (import.meta as { env: Record<string, string | undefined> }).env
 const authUrl = env.VITE_NEON_AUTH_URL
 if (!authUrl) console.warn('VITE_NEON_AUTH_URL is not configured; account sign-in is unavailable.')
 
-export const authClient = createAuthClient(authUrl ?? 'https://invalid.local', {
-  adapter: BetterAuthReactAdapter(),
-})
+export const authClient = createAuthClient(authUrl ?? 'https://invalid.local')
 export interface StoredSession { user: AuthUser; issuedAt: string; expiresAt: string; remember: boolean }
 const normalizeEmail = (email: string) => email.trim().toLowerCase()
 const readProfile = (): AuthUser | null => {
