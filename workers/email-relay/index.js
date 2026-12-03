@@ -168,11 +168,11 @@ const encodeHeader = (value) => {
 }
 
 const extractHeader = (raw, name) => {
-  const escapedName = String(name).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')
-  const pattern = new RegExp('^' + escapedName + ':\\s*([^\\n]*(?:\\n[ \\t][^\\n]*)*)', 'im')
+  const headerName = String(name).replace(/[^A-Za-z0-9-]/g, '')
+  const pattern = new RegExp('^' + headerName + ':\\s*([^\\n]*(?:\\n[ \\t][^\\n]*)*)', 'im')
   const match = String(raw).match(pattern)
   if (!match) return ''
-  return match[1].replace(/\\r/g, '').replace(/\\n[ \\t]+/g, ' ').trim()
+  return match[1].replace(/\r/g, '').replace(/\n[ \t]+/g, ' ').trim()
 }
 
 // ---------------------------------------------------------------------------
