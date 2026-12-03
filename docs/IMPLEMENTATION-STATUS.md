@@ -15,6 +15,9 @@ Updated: 3 December 2026
 - SMTP envelope/header From now uses the mailbox address, not necessarily the SMTP login username.
 - SMTP and IMAP now refuse to authenticate over plaintext when the server does not advertise STARTTLS. Implicit TLS remains supported through the existing SSL mode.
 - The send endpoint validates recipient syntax/count, rejects subject header line breaks, limits message payload size, and the fetch endpoint no longer accepts credentials through GET query parameters.
+- Corrected RFC-style folded-header extraction so display-name and subject headers can be unfolded before MIME-word decoding.
+- Added a GitHub Actions workflow to run TypeScript typechecking and a production frontend build for PRs and feature-branch pushes.
+- The compose dialog now catches unexpected send exceptions and prevents accidental closing while a send is in progress.
 
 ## Not yet complete — do not treat this branch as production-ready
 
@@ -29,4 +32,4 @@ Updated: 3 December 2026
 
 ## Verification
 
-Source-level review only. No live mailbox credentials or deployed Worker environment were available. No successful typecheck, frontend build, desktop package, or live SMTP/IMAP test is claimed. Validate these in CI and with a controlled test mailbox before merging or deploying.
+A GitHub Actions validation workflow has been added, but its first run has not yet been observed. Source-level review only. No live mailbox credentials or deployed Worker environment were available. No successful typecheck, frontend build, desktop package, or live SMTP/IMAP test is claimed. Validate these in CI and with a controlled test mailbox before merging or deploying.
