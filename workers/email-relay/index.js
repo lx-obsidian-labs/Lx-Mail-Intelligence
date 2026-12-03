@@ -17,11 +17,53 @@
  */
 
 import { connect } from 'cloudflare:sockets'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { parseMimeMessage } from './mime.js'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const MODEL_VERSION = '1.2.0'
 const IO_TIMEOUT_MS = 15000
+let remoteJwks = null
+let remoteJwksUrl = ''
+
+const authenticateRequest = async (request, env) => {
+  const authorization = request.headers.get('Authorization') || ''
+  const match = /^Bearer\s+(.+)$/i.exec(authorization)
+  if (!match) return null
+  if (!env.NEON_AUTH_JWKS_URL || !env.NEON_AUTH_BASE_URL) {
+    throw new Error('Neon Auth verification is not configured on this Worker')
+  }
+  const jwksUrl = env.NEON_AUTH_JWKS_URL
+  if (!remoteJwks || remoteJwksUrl !== jwksUrl) {
+    remoteJwks = createRemoteJWKSet(new URL(jwksUrl))
+    remoteJwksUrl = jwksUrl
+  }
+  const issuer = new URL(env.NEON_AUTH_BASE_URL).origin
+  const { payload } = await jwtVerify(match[1], remoteJwks, { issuer, algorithms: ['EdDSA'] })
+  if (typeof payload.sub !== 'string' || !payload.sub) return null
+  return { userId: payload.sub, email: typeof payload.email === 'string' ? payload.email : undefined }
+}
+
+// Fail closed: only explicitly approved mail-server hostnames may be used.
+// Configure MAIL_SERVER_HOSTS as a comma-separated exact-host allowlist.
+const validateMailHost = (host, env, protocol) => {
+  if (typeof host !== 'string' || !host.trim()) throw new Error('Mail server host is required')
+  const normalized = host.trim().toLowerCase().replace(/\.$/, '')
+  if (normalized.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/.test(normalized)) {
+    throw new Error('Invalid mail server hostname')
+  }
+  const allowed = String(env.MAIL_SERVER_HOSTS || '').split(',').map((item) => item.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean)
+  if (!allowed.includes(normalized)) throw new Error('Mail server host is not in the configured MAIL_SERVER_HOSTS allowlist')
+  return normalized
+}
+
+const validateMailPort = (port, protocol) => {
+  const value = Number(port) || (protocol === 'smtp' ? 587 : 993)
+  const permitted = protocol === 'smtp' ? [465, 587] : [143, 993]
+  if (!permitted.includes(value)) throw new Error('Mail server port is not permitted')
+  return value
+}
 
 const withTimeout = (promise, ms, label) =>
   Promise.race([
@@ -50,7 +92,7 @@ const corsPreflight = () =>
     headers: {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     },
   })
 
@@ -58,58 +100,7 @@ const corsPreflight = () =>
 // Socket helpers (cloudflare:sockets)
 // ---------------------------------------------------------------------------
 
-class SocketReader {
-  constructor(stream) {
-    this.reader = stream.getReader()
-    this.buffer = ''
-    this.done = false
-  }
-
-  async fill() {
-    if (this.done) return false
-    const { done, value } = await withTimeout(this.reader.read(), IO_TIMEOUT_MS, 'socket read')
-    if (done) {
-      this.done = true
-      return false
-    }
-    this.buffer += decoder.decode(value, { stream: true })
-    return true
-  }
-
-  async line() {
-    while (true) {
-      const idx = this.buffer.indexOf('\n')
-      if (idx !== -1) {
-        const line = this.buffer.slice(0, idx).replace(/\r$/, '')
-        this.buffer = this.buffer.slice(idx + 1)
-        return line
-      }
-      if (!(await this.fill())) {
-        const line = this.buffer
-        this.buffer = ''
-        return line
-      }
-    }
-  }
-
-  async smtpReply() {
-    const lines = []
-    while (true) {
-      const line = await this.line()
-      if (line === '' && this.done) break
-      lines.push(line)
-      if (line.length < 4 || line[3] !== '-') break
-    }
-    return lines.join('\n')
-  }
-
-  release() {
-    try {
-      this.reader.releaseLock()
-    } catch {}
-  }
-}
-
+import { SocketReader } from './socket-reader.js'
 const openSocket = async (host, port, secure) => {
   const options = secure
     ? { secureTransport: 'on' }
@@ -301,16 +292,22 @@ const openImapSession = async ({ host, port, secure, user, password }) => {
 
   let tagCounter = 0
   const command = async (text) => {
-    const tag = `LX${++tagCounter}`
-    await conn.writer.write(encoder.encode(`${tag} ${text}\r\n`))
-    const lines = []
+    const tag = 'LX' + (++tagCounter)
+    await conn.writer.write(encoder.encode(tag + ' ' + text + '\r\n'))
+    let response = ''
     while (true) {
       const line = await conn.reader.line()
       if (line === '' && conn.reader.done) break
-      lines.push(line)
-      if (line.startsWith(`${tag} `) || line === tag) break
+      response += line + '\n'
+      const literal = line.match(/\{(\d+)\+?\}$/)
+      if (literal) {
+        const payload = await conn.reader.exact(Number(literal[1]))
+        response += '\u0002LX_LITERAL_START\u0002' + payload + '\u0002LX_LITERAL_END\u0002'
+        continue
+      }
+      if (line.startsWith(tag + ' ') || line === tag) break
     }
-    return lines.join('\n')
+    return response
   }
 
   if (!secure) {
@@ -340,42 +337,34 @@ const openImapSession = async ({ host, port, secure, user, password }) => {
 
 const fetchViaImap = async ({ host, port, secure, user, password, limit }) => {
   const session = await openImapSession({ host, port, secure, user, password })
-
   try {
     const select = await session.command('SELECT INBOX')
-    if (!/\sOK\b/i.test(select)) throw new Error(`IMAP SELECT failed: ${select}`)
-
-    const search = await session.command('SEARCH ALL')
+    if (!/\sOK\b/i.test(select)) throw new Error('IMAP SELECT failed')
+    const uidValidity = Number(select.match(/UIDVALIDITY\s+(\d+)/i)?.[1] || 0)
+    const search = await session.command('UID SEARCH ALL')
     const searchLine = search.split('\n').find((line) => /^\* SEARCH/i.test(line)) || ''
-    let ids = searchLine
-      .replace(/^\* SEARCH/i, '')
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-    ids = ids.slice(-limit)
-
+    const ids = searchLine.replace(/^\* SEARCH/i, '').trim().split(/\s+/).filter((value) => /^\d+$/.test(value))
+      .slice(-Math.min(Math.max(Number(limit) || 20, 1), 50))
     const messages = []
-    for (const id of ids) {
-      const fetched = await session.command(
-        `FETCH ${id} (BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE)])`,
-      )
+    for (const uid of ids) {
+      const fetched = await session.command('UID FETCH ' + uid + ' (UID FLAGS INTERNALDATE BODY.PEEK[])')
+      const literalMatch = fetched.match(/\u0002LX_LITERAL_START\u0002([\s\S]*?)\u0002LX_LITERAL_END\u0002/)
+      if (!literalMatch) { messages.push({ id: uid, uid, uidValidity, body: '', parseError: 'Server returned no message literal' }); continue }
+      const parsed = parseMimeMessage(literalMatch[1])
+      const flags = fetched.match(/\bFLAGS\s+\(([^)]*)\)/i)?.[1]?.split(/\s+/).filter(Boolean) || []
       messages.push({
-        id,
-        from: decodeMimeWords(extractHeader(fetched, 'from')),
-        to: decodeMimeWords(extractHeader(fetched, 'to')),
-        subject: decodeMimeWords(extractHeader(fetched, 'subject')) || '(No subject)',
-        date: extractHeader(fetched, 'date') || new Date().toISOString(),
-        body: '',
+        id: (uidValidity || 'inbox') + ':' + uid, uid, uidValidity,
+        from: parsed.headers.from, to: parsed.headers.to, cc: parsed.headers.cc, replyTo: parsed.headers.replyTo,
+        subject: parsed.headers.subject, date: parsed.headers.date || new Date().toISOString(),
+        messageId: parsed.headers.messageId, inReplyTo: parsed.headers.inReplyTo, references: parsed.headers.references,
+        flags, body: parsed.body, html: parsed.html,
+        attachments: parsed.attachments.map(({ filename, contentType, size, contentId, inline, available, reason }) => ({ filename, contentType, size, contentId, inline, available, reason })),
+        attachmentWarnings: parsed.attachmentWarnings,
       })
     }
-
-    return { success: true, messages }
-  } finally {
-    await session.logout()
-  }
+    return { success: true, uidValidity, messages }
+  } finally { await session.logout() }
 }
-
-// ---------------------------------------------------------------------------
 // HTTP handler
 // ---------------------------------------------------------------------------
 
@@ -396,6 +385,16 @@ export default {
       })
     }
 
+    if (path.startsWith('/api/email/') && path !== '/api/email/health') {
+      try {
+        const identity = await authenticateRequest(request, env)
+        if (!identity) return err('Unauthorized', 401)
+      } catch (error) {
+        if (String(error.message).includes('not configured')) return err(error.message, 503)
+        return err('Unauthorized', 401)
+      }
+    }
+
     let body = {}
     if (request.method === 'POST') {
       try {
@@ -410,7 +409,7 @@ export default {
       if (!host) return err('host is required')
       const started = Date.now()
       try {
-        const conn = await openSocket(host, Number(port) || 587, secure === true)
+        const conn = await openSocket(validateMailHost(host, env, 'smtp'), validateMailPort(port, 'smtp'), secure === true)
         const greeting = await conn.reader.line()
         try {
           conn.writer.releaseLock()
@@ -432,7 +431,7 @@ export default {
     }
 
     if (path === '/api/email/test' && request.method === 'POST') {
-      const { email, smtpUser, imapUser, smtpHost, smtpPort, smtpSecure, imapHost, imapPort, imapSecure } = body || {}
+      const { email, smtpUser, imapUser, smtpHost, smtpPort, smtpSecure, imapHost, imapPort, imapSecure } = body || {}\n      try { validateMailHost(smtpHost, env, 'smtp'); validateMailPort(smtpPort, 'smtp'); validateMailHost(imapHost, env, 'imap'); validateMailPort(imapPort, 'imap') } catch (error) { return err(error.message, 403) }
       const smtpPassword = body?.smtpPassword || env.SMTP_PASSWORD
       const imapPassword = body?.imapPassword || env.IMAP_PASSWORD
 
@@ -486,7 +485,7 @@ export default {
     }
 
     if (path === '/api/email/send' && request.method === 'POST') {
-      const { email, smtpUser, to, subject, body: messageBody, html, smtpHost, smtpPort, smtpSecure } = body || {}
+      const { email, smtpUser, to, subject, body: messageBody, html, smtpHost, smtpPort, smtpSecure } = body || {}\n      try { validateMailHost(smtpHost, env, 'smtp'); validateMailPort(smtpPort, 'smtp') } catch (error) { return err(error.message, 403) }
       const smtpPassword = body?.smtpPassword || env.SMTP_PASSWORD
 
       if (!email || !to || !smtpHost) {

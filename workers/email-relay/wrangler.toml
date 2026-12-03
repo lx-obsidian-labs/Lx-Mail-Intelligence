@@ -3,8 +3,8 @@ main = "index.js"
 compatibility_date = "2026-01-01"
 
 [vars]
-# Configuration is provided at deploy time via `wrangler secret put` for secrets
-# and `wrangler variable put` for non-secret vars. Do not commit passwords here.
+NEON_AUTH_BASE_URL = "https://ep-purple-butterfly-bbjlzv2a.neonauth.c-15.us-east-1.aws.neon.tech/lx_mail_intelligence/auth"
+NEON_AUTH_JWKS_URL = "https://ep-purple-butterfly-bbjlzv2a.neonauth.c-15.us-east-1.aws.neon.tech/lx_mail_intelligence/auth/.well-known/jwks.json"
 
 [observability]
 enabled = true
