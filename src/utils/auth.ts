@@ -71,6 +71,7 @@ export const clearSession = async () => {
   saveProfile(null); await authClient.signOut()
 }
 export const startDemoSession = (): AuthUser => {
+  saveProfile(null)
   const user: AuthUser = { id: 'demo-user', name: 'Alex Morgan', email: 'alex@acidlabs.io', createdAt: new Date().toISOString(), demo: true }
   saveSession(user, true); return user
 }
