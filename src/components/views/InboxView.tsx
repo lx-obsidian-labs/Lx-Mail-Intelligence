@@ -116,20 +116,13 @@ export default function InboxView() {
               <div className="thread-detail__tools">
                 <button
                   className="icon-button"
-                  onClick={() => actions.archiveThread(selected.id)}
+                  onClick={() => selected.archived
+                    ? actions.unarchiveThread(selected.id)
+                    : actions.archiveThread(selected.id)}
                   aria-label={selected?.archived ? 'Unarchive conversation' : 'Archive conversation'}
-                  title="Archive"
+                  title={selected?.archived ? 'Unarchive conversation' : 'Archive conversation'}
                 >
                   {selected?.archived ? <X size={17} /> : <Archive size={17} />}
-                </button>
-                <button
-                  className="icon-button"
-                  onClick={() => actions.unarchiveThread(selected.id)}
-                  aria-label={selected?.archived ? 'Archive conversation' : 'Unarchive conversation'}
-                  title="Unarchive"
-                  style={{ display: selected?.archived ? 'inline-block' : 'none' }}
-                >
-                  <X size={17} />
                 </button>
                 <button className="button button--soft button--small" onClick={actions.focusAssistant}>
                   <Sparkles size={15} /> Ask AI
