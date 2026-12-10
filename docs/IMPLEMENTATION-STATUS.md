@@ -1,6 +1,6 @@
 # Overhaul implementation status
 
-Updated: 3 December 2026
+Updated: 10 December 2026
 
 ## Implemented on `feature/production-overhaul`
 
@@ -28,8 +28,8 @@ Updated: 3 December 2026
 5. **Credential storage:** mailbox credentials remain memory-only. Add an OS credential vault or a deliberate secure re-authentication/session design before promising persistent mailbox access.
 6. **AI grounding:** separate mock data from live mailbox data and ensure every generated insight is traceable to source messages.
 7. **Desktop hardening:** review and set a restrictive Tauri CSP and least-privilege capabilities.
-8. **Automated verification:** no test runner or CI suite has yet been added. Typecheck, Worker protocol tests, frontend tests, and desktop packaging must pass before merge.
+8. **Automated verification:** GitHub Actions runs frontend typechecking and a production build. Frontend unit tests, Worker protocol tests, and desktop packaging are not part of the current workflow and still need coverage before production release.
 
 ## Verification
 
-A GitHub Actions validation workflow has been added, but its first run has not yet been observed. Source-level review only. No live mailbox credentials or deployed Worker environment were available. No successful typecheck, frontend build, desktop package, or live SMTP/IMAP test is claimed. Validate these in CI and with a controlled test mailbox before merging or deploying.
+GitHub Actions [run 47686621500](https://github.com/lx-obsidian-labs/Lx-Mail-Intelligence/actions/runs/47686621500) completed successfully on 6 December 2026 for `main` at commit `24b622e458f09eb0259de36318a906aac4111d2f`. The run installed dependencies, passed `npm run typecheck`, and passed `npm run build` on Node.js 20. This verifies the frontend checks only; it does not verify desktop packaging, Worker protocols, or live SMTP/IMAP behavior. No live mailbox credentials or deployed Worker environment were available.
